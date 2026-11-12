@@ -56,24 +56,47 @@ git clone https://github.com/AryanSeth009/RemoteRonin.git
 cd RemoteRonin
 ```
 
-### 3. Install
+### 3. One command
 
 ```powershell
-.\setup.ps1
+.\remoteronin.ps1 setup
 ```
 
-`setup.ps1` verifies that `node`, `npm` and `git` resolve, runs syntax validation, runs the test suite, and tells you when the terminal is ready. It is safe to re-run; it touches no credentials and installs nothing on its own.
+That single command checks Windows, PowerShell and Node.js, installs a missing prerequisite through `winget` **only after you approve it**, then runs the whole remote-control setup: Codex daemon, Codex Desktop toggles, Claude remote control, keep-awake, process start-up and verification.
+
+You approve **once**. RemoteRonin prints exactly what it is about to change, then works unattended. If you are already signed in to Codex and Claude, there is nothing else to do.
+
+```text
+SETUP WILL MAKE THESE CHANGES
+  • Install missing prerequisites through the Windows Package Manager (winget).
+  • Configure Claude Code remote control only through official Claude CLI commands.
+  • Enable the Codex daemon auto-start feature and start the official remote-control daemon.
+  • Enable Codex Desktop "Allow connections" and "Keep this PC awake" using Windows UI Automation.
+  • Disable plugged-in sleep so this PC stays reachable, recording the previous value for rollback.
+  • Start the required background processes and independently verify every component.
+  • No password, MFA prompt, PIN, or pairing code is ever read, typed, or stored.
+
+Continue? [y/N]:
+```
+
+For unattended scripts, `--yes` replaces that prompt — it is only accepted because the scope is printed in full first:
+
+```powershell
+.\remoteronin.ps1 setup --yes
+```
 
 <details>
 <summary>Blocked by “running scripts is disabled on this system”?</summary>
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\setup.ps1
+powershell -ExecutionPolicy Bypass -File .\remoteronin.ps1 setup
 ```
 
 </details>
 
-### 4. Launch
+`remoteronin.ps1` also runs from any working directory; it locates the repository from its own path. It never elevates the whole application — elevation is requested for the package-manager install alone, and Windows UAC remains a hard security boundary.
+
+### 4. Launch the terminal
 
 ```powershell
 .\start.cmd
@@ -81,32 +104,13 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1
 
 The startup screen appears, every tool is detected live, and the `ronin@aryan:~$` prompt is yours.
 
-### 5. Optional — let RemoteRonin install the rest
-
-Inside the terminal:
+### 5. Or run setup from inside the terminal
 
 ```text
 /setup
 ```
 
-```text
-INSTALLATION MENU
-1. Required core + remote access
-2. AI developer tools
-3. Browser verification (Playwright + Chromium)
-4. Everything recommended
-5. Verify only / install nothing
-0. Cancel
-Select [0-5]:
-```
-
-Every selection is shown with its scope and asks for confirmation before downloading software or requesting Windows approval. Components whose health check already passes are skipped.
-
-For unattended scripts, the same action requires an explicit flag:
-
-```powershell
-.\start.cmd setup install recommended --yes
-```
+The same engine drives every entry point, so `/setup`, `.\remoteronin.ps1 setup` and `.\start.cmd setup --yes` can never drift apart.
 
 ### Optional — browser screenshots
 
@@ -116,6 +120,134 @@ For unattended scripts, the same action requires an explicit flag:
 npm install playwright
 npx playwright install chromium
 ```
+
+---
+
+## 🧭 What setup actually does
+
+RemoteRonin runs a fixed state machine and reports one explicit state per stage:
+
+```text
+PREFLIGHT → APPROVAL → INSTALL → AUTH CHECK → CLAUDE CONFIGURATION
+→ CODEX CONFIGURATION → DESKTOP SETTINGS → KEEP-AWAKE
+→ START SERVICES → VERIFY → FINAL REPORT
+```
+
+Every stage ends in exactly one of `ENABLED`, `ALREADY_ENABLED`, `DISABLED`, `UNSUPPORTED`, `BLOCKED_BY_POLICY`, `LOGIN_REQUIRED`, `MANUAL_ACTION_REQUIRED`, `UNKNOWN` or `FAILED`. There is no optimistic path: a component that cannot be proven stays `UNKNOWN`.
+
+### What gets installed
+
+Only missing prerequisites, and only with your approval:
+
+| Component | Installed via | When |
+|---|---|---|
+| Node.js LTS (+ npm) | `winget` `OpenJS.NodeJS.LTS` | only if `node` is absent |
+| Git | `winget` `Git.Git` | only if `git` is absent |
+| Codex CLI | `npm install -g @openai/codex` (via `/setup install ai --yes`) | only if missing |
+| Claude Code | `npm install -g @anthropic-ai/claude-code` (via `/setup install ai --yes`) | only if missing |
+
+Already-installed components are skipped. Nothing is upgraded silently.
+
+### What settings are changed
+
+| Setting | Scope | How it is verified |
+|---|---|---|
+| Codex `daemon_auto_start` | Codex CLI feature flag | re-listed with `codex features list` |
+| Codex remote-control daemon | started, not installed | NDJSON summary + live pid, control socket, or the app-owned daemon |
+| Codex Desktop **Allow connections** | the app's own UI Automation toggle | `TogglePattern` state re-read from the control |
+| Codex Desktop **Keep this PC awake** | the app's own UI Automation toggle | `TogglePattern` state re-read from the control |
+| Claude `remoteControlAtStartup` | only when the installed CLI exposes `claude config` | `claude config get` re-read |
+| Claude remote-control session | a supervised session process | launched process, then verified |
+| Plugged-in sleep timeout | Windows power scheme (AC only) | `powercfg /query` re-read |
+
+RemoteRonin deliberately does **not** touch: battery settings, accounts, credentials, keychain entries, `--dangerously-skip-permissions`, broad filesystem permissions, or any undocumented provider file.
+
+### Already logged in
+
+If Codex and Claude are already authenticated, setup completes without any manual action. It confirms authentication with `codex login status` and `claude auth status` — it never reads a credential file — and reuses the existing login.
+
+### When a login is required
+
+If a provider needs a sign-in, RemoteRonin reports `LOGIN_REQUIRED` and stops that provider only; the other one still finishes. Re-run with `--login` to open **only** the official provider login page:
+
+```powershell
+.\remoteronin.ps1 setup --yes --login
+```
+
+RemoteRonin never types into, reads, or automates a password, MFA, CAPTCHA, or authorization-code field. It polls the official authentication status, continues automatically once you finish, and times out safely if you do not.
+
+---
+
+## ✅ Verify, repair, and roll back
+
+Verification is read-only — it changes nothing and starts nothing:
+
+```powershell
+.\remoteronin.ps1 setup verify
+```
+
+```text
+REMOTE SETUP VERIFICATION
+
+[OK] Claude Code installed
+[OK] Claude Code version supports remote control
+[LOGIN] Claude authentication verified
+[OK] Codex CLI installed
+[OK] Codex authentication verified
+[OK] Codex remote-control capability available
+[OK] Codex daemon auto-start enabled
+[OK] Codex remote daemon running
+[OK] Codex Desktop found
+[OK] Codex Desktop Allow connections enabled
+[OK] Codex Desktop Keep this PC awake enabled
+[OK] Plugged-in sleep disabled
+[OK] Host is online and available
+[UNKNOWN] Mobile pairing verified
+
+Overall status: PAIRING REQUIRED
+```
+
+Repair only the components that are failed or disabled, and only those:
+
+```powershell
+.\remoteronin.ps1 setup repair --yes
+```
+
+`PAIRING REQUIRED` is reported on purpose: a phone must actually connect before the setup claims to be ready. Once you have paired and confirmed the connection, record it explicitly:
+
+```powershell
+.\remoteronin.ps1 setup verify --pairing-verified
+```
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | READY — every required component verified |
+| `1` | FAILED |
+| `2` | MANUAL_ACTION_REQUIRED (including pending mobile pairing) |
+| `3` | LOGIN_REQUIRED |
+| `4` | BLOCKED_BY_POLICY |
+| `5` | UNSUPPORTED |
+| `6` | UNKNOWN |
+
+### Rollback
+
+Every change is reversible with the official tool:
+
+```powershell
+# Stop the Codex remote-control daemon
+codex remote-control stop
+
+# Re-enable plugged-in sleep (value recorded in %APPDATA%\RemoteRonin\setup-state.json)
+powercfg /change standby-timeout-ac 30
+
+# Turn the Codex Desktop toggles off in Settings → Connections → Control this PC
+# Change the Claude default back:
+claude config set remoteControlAtStartup false --global
+```
+
+The previous plugged-in standby value is stored in `%APPDATA%\RemoteRonin\setup-state.json` under `keepAwake.previousSeconds`.
 
 ---
 
@@ -144,8 +276,10 @@ Every command works interactively (`/tools`) and, unless marked otherwise, non-i
 | Command | What it does | Non-interactive |
 |---|---|---|
 | `/help` | List every supported command | `.\start.cmd help` |
-| `/setup` | Open the guided installer menu | — |
+| `/setup` | One-command remote-control setup with a single approval | `.\start.cmd setup` |
 | `/setup install <required\|ai\|browser\|recommended> --yes` | Install a group with explicit approval | `.\start.cmd setup install recommended --yes` |
+| `/setup verify` | Read-only verification of every requirement | `.\remoteronin.ps1 setup verify` |
+| `/setup repair --yes` | Repair only failed or disabled components | `.\remoteronin.ps1 setup repair --yes` |
 | `/status` | Host, OS, Node version, tool and remote summary | `.\start.cmd status` |
 | `/tools` | Detect developer tools and versions | `.\start.cmd tools` |
 | `/doctor` | Run diagnostics and report failures | `.\start.cmd doctor` |
@@ -170,28 +304,45 @@ Every command works interactively (`/tools`) and, unless marked otherwise, non-i
 
 ```mermaid
 flowchart LR
-    T["Interactive terminal<br/>readline + slash commands"] --> R["Command registry<br/>shared by /commands and CLI args"]
-    R --> A["Developer tool detection<br/>where + --version"]
-    R --> B["Chrome Remote Desktop<br/>install + service state"]
-    R --> C["Project registry + Git<br/>status, diff, branch"]
-    R --> D["Preview + Playwright<br/>HTTP timing, screenshots"]
-    A --> S[("%APPDATA%/RemoteRonin<br/>config.json + ndjson logs")]
-    B --> S
-    C --> S
-    D --> S
+    B["remoteronin.ps1<br/>one command, one approval"] --> E["Setup engine<br/>state machine"]
+    T["Interactive terminal<br/>/setup"] --> R["Command registry"]
+    R --> E
+    E --> P["Preflight detection<br/>real host state"]
+    E --> A["Claude Code<br/>official CLI only"]
+    E --> X["Codex CLI + daemon<br/>allow-listed features"]
+    E --> U["Codex Desktop<br/>UI Automation"]
+    E --> W["Windows keep-awake<br/>powercfg, AC only"]
+    P --> S[("%APPDATA%/RemoteRonin<br/>config, logs, setup-state")]
+    A --> S
+    X --> S
+    U --> S
+    W --> S
 ```
 
-**Why one file?** `src/cli/runtime.js` holds the registry, detection, artwork and storage helpers so the tool can be copied to a machine and run with `node` alone. The only optional dependency is Playwright, and it is loaded lazily inside `/screenshot`.
+**One engine, three entry points.** `remoteronin.ps1`, `/setup` and `.\start.cmd setup` all call `src/setup/engine.js`, so approval rules, verification and exit codes cannot diverge. The core still runs on Node's standard library alone; Playwright remains the only optional dependency, loaded lazily inside `/screenshot`.
 
 ```text
 RemoteRonin/
-├─ src/cli/runtime.js         # CLI: command registry, detection, artwork, storage
-├─ config/default.json        # Seed configuration
-├─ scripts/verify-install.ps1 # npm run check wrapper
-├─ tests/                     # node --test: parser + startup layout fit
-├─ assets/images/             # Screenshots used by this README
-├─ setup.ps1                  # One-time installer
-└─ start.cmd                  # Launcher (interactive or one-shot command)
+├─ remoteronin.ps1             # One-command bootstrap (setup / verify / repair)
+├─ src/cli/runtime.js          # CLI: command registry, artwork, storage
+├─ src/cli/setup-commands.js   # /setup family → shared engine
+├─ src/setup/                  # Setup engine
+│  ├─ engine.js                #   state machine, verification, report
+│  ├─ preflight.js             #   real host detection
+│  ├─ claude.js                #   official Claude CLI automation
+│  ├─ codex.js                 #   feature flags + remote daemon
+│  ├─ codex-desktop.js         #   bridge to UI Automation
+│  ├─ power.js                 #   plugged-in keep-awake
+│  ├─ supervisor.js            #   bounded-retry process supervision
+│  ├─ redact.js                #   credential redaction
+│  ├─ logger.js                #   NDJSON, whitelisted fields only
+│  └─ exec.js                  #   single process boundary
+├─ scripts/enable-codex-desktop-remote.ps1  # UI Automation only
+├─ config/default.json         # Seed configuration
+├─ tests/                      # node --test: parser, layout, setup engine
+├─ assets/images/              # Screenshots used by this README
+├─ setup.ps1                   # Legacy dependency check
+└─ start.cmd                   # Launcher (interactive or one-shot command)
 ```
 
 ### Startup artwork
@@ -215,6 +366,8 @@ Everything user-specific lives outside the repository:
 |---|---|
 | Config (`projects`, `previewUrl`, `showArtwork`) | `%APPDATA%\RemoteRonin\config.json` |
 | Redacted NDJSON logs | `%APPDATA%\RemoteRonin\logs\remoteronin.ndjson` |
+| Setup stage log (redacted NDJSON) | `%APPDATA%\RemoteRonin\logs\setup.ndjson` |
+| Setup state (`keepAwake.previousSeconds`, service pids) | `%APPDATA%\RemoteRonin\setup-state.json` |
 | Screenshots from `/screenshot` | `%APPDATA%\RemoteRonin\screenshots\` |
 
 | Variable | Effect |
@@ -231,10 +384,15 @@ If `%APPDATA%` is read-only, RemoteRonin falls back to `.remoteronin\` inside th
 
 | Symptom | Fix |
 |---|---|
-| `running scripts is disabled on this system` | `powershell -ExecutionPolicy Bypass -File .\setup.ps1` |
+| `running scripts is disabled on this system` | `powershell -ExecutionPolicy Bypass -File .\remoteronin.ps1 setup` |
 | `node is not recognized` | Install Node.js LTS, then open a **new** terminal so `PATH` refreshes |
 | A tool shows `NOT FOUND` although it is installed | The current shell predates the install — reopen the terminal and run `/tools` |
-| `winget` missing during `/setup` | Install **App Installer** from the Microsoft Store, or install that tool manually |
+| `winget` missing during setup | Install **App Installer** from the Microsoft Store, or install that tool manually |
+| Setup exits `3` / `LOGIN_REQUIRED` | A provider is signed out. Run `.\remoteronin.ps1 setup --yes --login` and finish the official login |
+| Setup exits `2` / `PAIRING REQUIRED` | The host side is ready; pair your phone, then re-run `setup verify --pairing-verified` |
+| Setup exits `4` / `BLOCKED_BY_POLICY` | Your account plan or organisation policy does not allow it. RemoteRonin will not work around that |
+| `Allow connections` stays `UNKNOWN` | Codex Desktop was not reachable through accessibility. Open Settings → Connections → Control this PC once, then run `setup repair --yes` |
+| Claude preference shows `UNSUPPORTED` | This Claude Code build has no `claude config` command; remote control is started per session instead |
 | Chromium download fails | Run `npm install playwright` then `npx playwright install chromium` yourself |
 | Portrait looks cluttered or the window is tiny | `/settings art off`, or widen the terminal; very narrow windows get the compact mark |
 | Colors are missing | `NO_COLOR` is set — remove it from the environment and restart |
@@ -244,9 +402,13 @@ If `%APPDATA%` is read-only, RemoteRonin falls back to `.remoteronin\` inside th
 
 ## 🔐 Safety and privacy
 
-- **No credentials.** RemoteRonin never reads, stores, or logs remote-access PINs, tokens, cookies, or provider credentials.
-- **No secrets in logs.** Log lines pass through a redaction filter before they are written.
-- **Explicit consent.** Downloads, installs, and elevation prompts only happen after you confirm the scope.
+- **No credentials.** RemoteRonin never reads, stores, or logs remote-access PINs, tokens, cookies, authorization codes, or provider credentials.
+- **Official interfaces only.** Claude and Codex are driven exclusively through their published CLIs; Codex Desktop through Windows UI Automation accessibility patterns.
+- **No input automation.** No screen coordinates, no synthetic keystrokes, no image matching, no clicking on login, MFA, CAPTCHA, PIN, or QR surfaces.
+- **No security bypass.** Windows UAC, provider authentication, workspace policy, RBAC and organisation restrictions are treated as hard boundaries. RemoteRonin cannot and will not bypass them.
+- **Explicit consent.** Installs, elevation, and the plugged-in keep-awake change happen only after you approve the printed scope. Battery behaviour is never modified.
+- **No secrets in logs.** Every log message passes through a redaction filter, and only whitelisted fields (timestamp, stage, component, status, exit code, category, duration) are written.
+- **False success is impossible.** A component that cannot be independently verified is reported `UNKNOWN`, and `READY` is withheld until pairing is confirmed.
 - **No public server.** Nothing listens on a port; everything runs in your terminal.
 - **No simulated data.** Detection results come from the host; unknown states stay unknown instead of being invented.
 
@@ -261,7 +423,17 @@ npm run check     # build + tests + doctor
 .\scripts\verify-install.ps1
 ```
 
-The test suite covers command parsing, installer approval gating, and the startup layout: for viewports from 80×24 to 400×120 it asserts that the rendered screen never exceeds the terminal's rows or columns.
+The test suite covers command parsing, installer approval gating, the startup layout, and the whole setup engine. For the engine it asserts, among other things: no mutation without approval, idempotency, missing-UI → `UNKNOWN`, both desktop toggles re-read after switching, no coordinates or keystrokes in the UI automation, unsupported Claude versions, removed Codex features never enabled, `LOGIN_REQUIRED` never reporting success, policy restrictions producing `BLOCKED_BY_POLICY`, redaction of secrets in logs, read-only verification, provider isolation, bounded restarts, and the exit-code contract.
+
+PowerShell syntax for every `.ps1` file is validated separately:
+
+```powershell
+Get-ChildItem -Recurse -Filter *.ps1 | ForEach-Object {
+  $errors = $null
+  [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors)
+  if ($errors.Count) { "$($_.Name): $($errors[0].Message)" }
+}
+```
 
 ### Roadmap
 

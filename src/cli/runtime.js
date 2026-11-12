@@ -6,6 +6,8 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { createSetupCommands, setupPlan } from './setup-commands.js';
+import { EXIT_CODE, redact as redactText } from '../setup/index.js';
 
 const C={reset:'\x1b[0m',gold:'\x1b[38;2;255;202;40m',muted:'\x1b[38;2;157;124;32m',green:'\x1b[32m',red:'\x1b[31m',crimson:'\x1b[38;2;235;30;52m',darkRed:'\x1b[38;2;110;12;24m',yellow:'\x1b[33m',gray:'\x1b[90m',white:'\x1b[97m',bold:'\x1b[1m'};
 const appData=process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming');
@@ -15,8 +17,8 @@ function useWorkspaceStorage(){dataDir=path.resolve('.remoteronin');configFile=p
 async function ensureStorage(){if(storageReady)return;try{await fs.mkdir(dataDir,{recursive:true});}catch(e){if(!['EPERM','EACCES','EROFS'].includes(e.code))throw e;useWorkspaceStorage();await fs.mkdir(dataDir,{recursive:true});}storageReady=true;}
 const defaults=()=>({version:1,projects:[],screenshotDirectory:path.join(dataDir,'screenshots'),showArtwork:true});
 const color=(level)=>level==='OK'?C.green:level==='ERROR'?C.red:level==='WARN'?C.yellow:C.white;
-const out=(title,lines,ok=true,data)=>({title,lines,ok,data}); const item=(level,message)=>({level,message});
-const redact=(s)=>s.replace(/(token|secret|password|pin|api[-_]?key)\s*[=:]\s*\S+/gi,'$1=[REDACTED]');
+const out=(title,lines,ok=true,data)=>({title,lines,ok,data}); const item=(level,message)=>({level,message}); const rawLine=(message)=>({level:'INFO',message,raw:true});
+const redact=redactText;
 
 export function parseInput(input){const source=input.trim().replace(/^\//,'');const values=[];let current='',quote=null;for(const ch of source){if(quote){if(ch===quote)quote=null;else current+=ch;}else if(ch==='"'||ch==="'")quote=ch;else if(/\s/.test(ch)){if(current){values.push(current);current='';}}else current+=ch;}if(quote)throw new Error('Unterminated quote.');if(current)values.push(current);return values;}
 function run(command,args=[],cwd,timeout=10000){return new Promise(resolve=>{let stdout='',stderr='',done=false,child;const finish=(code)=>{if(done)return;done=true;clearTimeout(timer);resolve({code,stdout:stdout.trim(),stderr:stderr.trim()});};let timer;try{const lower=command.toLowerCase();const actual=process.platform==='win32'&&lower.endsWith('.cmd')?'cmd.exe':process.platform==='win32'&&lower.endsWith('.ps1')?'powershell.exe':command;const actualArgs=actual==='cmd.exe'?['/d','/s','/c',command,...args]:actual==='powershell.exe'?['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',command,...args]:args;child=spawn(actual,actualArgs,{cwd,windowsHide:true,shell:false,env:process.env});timer=setTimeout(()=>{child.kill();stderr+='\nTimed out';finish(124);},timeout);child.stdout?.on('data',d=>stdout+=d);child.stderr?.on('data',d=>stderr+=d);child.on('error',e=>{stderr=e.message;finish(127);});child.on('close',c=>finish(c??1));}catch(e){stderr=e.message;finish(127);}});}
@@ -41,6 +43,8 @@ const installerCatalog={
  opencode:{name:'OpenCode',kind:'download-page'}
 };
 async function hasPlaywright(){try{await import('playwright');return true;}catch{return false;}}
+// Provider remote-control setup is implemented once, in src/setup/. Anything
+// Claude- or Codex-specific below this point delegates to the shared engine.
 async function installOne(id,tools){
  const definition=installerCatalog[id]; if(!definition)return{ok:false,message:`Unknown installer target: ${id}`};
  const detected=definition.tool&&tools.find(tool=>tool.id===definition.tool);
@@ -67,15 +71,17 @@ async function installSelection(selection){
  const groups={required:['node','git','remote'],ai:['codex','claude','opencode'],browser:['browser'],recommended:['node','git','vscode','codex','claude','opencode','browser','remote']};
  const ids=groups[selection]||[selection]; const tools=await detectTools(); const lines=[]; let ok=true;
  for(const id of ids){const installed=await installOne(id,tools);ok&&=installed.ok;lines.push(item(installed.ok?'OK':'ERROR',installed.message));await log(installed.ok?'OK':'ERROR','installer',installed.message);}
+ if(['ai','recommended'].includes(selection)){const configured=await setupCommands.runRemoteSetup({approved:true,allowInstall:false});ok&&=configured.ok;lines.push(...configured.lines);await log(configured.ok?'OK':'WARN','ai-remote-setup',`Provider remote control finished with exit code ${configured.exitCode}`);}
  lines.push(item('INFO','Restart the terminal if a newly installed command is not detected yet.'));
  lines.push(item('WARN','Remote sign-in and PIN creation always remain manual.'));
  return out('SETUP INSTALLATION',lines,ok);
 }
 
-const help=[['/help','Show supported commands'],['/setup','Open guided installer menu'],['/setup install <group> --yes','Install required/ai/browser/recommended'],['/status','Show real host status'],['/tools','Detect developer tools'],['/doctor','Run diagnostics'],['/remote [open]','Inspect/open Chrome Remote Desktop'],['/projects','List registered projects'],['/project add <path> [name]','Register a project'],['/project select <name>','Select a project'],['/project remove <name>','Remove project registration'],['/changes','Show Git changes'],['/diff [--staged]','Show Git diff'],['/preview [url]','Check preview reachability'],['/screenshot [url]','Capture with optional Playwright'],['/logs','Show log location'],['/settings [url <url>]','Show/update settings'],['/clear','Clear interactive output'],['/exit','Exit']];
+const setupCommands=createSetupCommands({getDataDir:()=>dataDir,out,item,rawLine,log,installSelection});
+const help=[['/help','Show supported commands'],['/setup','One-command remote-control setup (one approval)'],['/setup install <group> --yes','Install required/ai/browser/recommended'],['/setup verify','Read-only verification of every remote-control requirement'],['/setup repair --yes','Repair only failed or disabled components'],['/status','Show real host status'],['/tools','Detect developer tools'],['/doctor','Run diagnostics'],['/remote [open]','Inspect/open Chrome Remote Desktop'],['/projects','List registered projects'],['/project add <path> [name]','Register a project'],['/project select <name>','Select a project'],['/project remove <name>','Remove project registration'],['/changes','Show Git changes'],['/diff [--staged]','Show Git diff'],['/preview [url]','Check preview reachability'],['/screenshot [url]','Capture with optional Playwright'],['/logs','Show log location'],['/settings [url <url>]','Show/update settings'],['/clear','Clear interactive output'],['/exit','Exit']];
 const handlers={
  help:async()=>out('COMMANDS',help.map(([a,b])=>item('INFO',a.padEnd(31)+b))),
- setup:async(args)=>{if(args[0]==='install'){const selection=args[1]||'required';if(!args.includes('--yes'))return out('SETUP APPROVAL REQUIRED',[item('WARN',`Installation group: ${selection}`),item('INFO',`Run /setup install ${selection} --yes after reviewing the changes, or use interactive /setup.`)],false);return installSelection(selection);}const[t,r,p,browser]=await Promise.all([detectTools(),remoteStatus(),projectState(),hasPlaywright()]);const required=['node','npm','git'].map(id=>t.find(x=>x.id===id)),missing=required.filter(x=>!x?.installed);const lines=[...required.map(x=>item(x?.healthy?'OK':'ERROR',`${x?.name||'Required tool'}: ${x?.installed?'INSTALLED':'MISSING'}`)),item(r.installed?'OK':'WARN',`Chrome Remote Desktop host: ${r.installed?'INSTALLED':'NOT FOUND'}`),item(browser?'OK':'WARN',`Browser verification: ${browser?'INSTALLED':'NOT INSTALLED'}`),item('WARN','Remote authorization and PIN: MANUAL USER ACTION REQUIRED'),item(p.active?'OK':'WARN',`Active project: ${p.active?.name||'NOT SELECTED'}`),item('INFO','Interactive installer menu is ready below.')];return out('SETUP',lines,missing.length===0,{setupWizard:true});},
+ setup:setupCommands.setupHandler,
  status:async()=>{const[t,r,p]=await Promise.all([detectTools(),remoteStatus(),projectState()]);return out('SYSTEM STATUS',[item('INFO',`Host: ${os.hostname()} · ${os.platform()} ${os.release()} · ${os.arch()}`),item('INFO',`Node: ${process.version}`),item('INFO',`Tools detected: ${t.filter(x=>x.installed).length}/${t.length}`),item(r.installed?'OK':'WARN',`Chrome Remote Desktop: ${r.installed?'INSTALLED':'NOT FOUND'} · ${r.service}`),item(p.active?'OK':'WARN',`Active project: ${p.active?.name||'NOT SELECTED'}`)]);},
  tools:async()=>{const tools=await detectTools();return out('DEVELOPER TOOLS',tools.map(t=>item(t.healthy?'OK':'WARN',`${t.name.padEnd(18)} ${t.installed?`INSTALLED · ${t.version}`:'NOT FOUND'}`)),true,tools);},
  remote:async(args)=>{const r=await remoteStatus(),lines=[item(r.installed?'OK':'WARN',`Host installation: ${r.installed?'INSTALLED':'NOT FOUND'}`),item(r.service==='RUNNING'?'OK':'WARN',`Host service: ${r.service}`),item('WARN',`Remote configuration: ${r.configuration}`),item('INFO','RemoteRonin never reads or stores your remote PIN.')];if(args[0]==='open'){const opened=await run('cmd.exe',['/c','start','','https://remotedesktop.google.com/access']);lines.push(item(opened.code?'ERROR':'OK','Opened official Chrome Remote Desktop access page.'));}else lines.push(item('INFO','Run /remote open to configure or verify access.'));return out('REMOTE ACCESS',lines);},
@@ -90,8 +96,8 @@ const handlers={
  doctor:async()=>{const[t,r,p]=await Promise.all([detectTools(),remoteStatus(),projectState()]),checks=[item(process.platform==='win32'?'OK':'WARN',`Windows host: ${process.platform==='win32'?'PASS':'UNSUPPORTED'}`),item(t.some(x=>x.id==='node'&&x.installed)?'OK':'ERROR','Node.js'),item(t.some(x=>x.id==='git'&&x.installed)?'OK':'ERROR','Git'),item(r.installed?'OK':'WARN','Chrome Remote Desktop host'),item('WARN','Remote authorization: MANUAL VERIFICATION REQUIRED'),item(p.active?'OK':'WARN','Active project')];return out('DOCTOR',checks,!checks.some(x=>x.level==='ERROR'));}
 };
 
-export async function execute(tokens){const[name,...args]=tokens;if(!name)return out('REMOTE RONIN',[item('INFO','Type /help to see commands.')]);const handler=handlers[name.toLowerCase()];if(!handler)return out('UNKNOWN COMMAND',[item('ERROR',`Unknown command: /${name}`),item('INFO','Run /help for supported commands.')],false);try{const result=await handler(args);await log(result.ok?'OK':'WARN',name,`${result.title}: ${result.ok?'success':'failed'}`);return result;}catch(e){await log('ERROR',name,e.message);return out('COMMAND FAILED',[item('ERROR',e.message)],false);}}
-function print(result){console.log(`\n${C.bold}${C.gold}${result.title}${C.reset}`);for(const l of result.lines)console.log(`${color(l.level)}[${l.level.padEnd(5)}]${C.reset} ${l.message}`);}
+export async function execute(tokens,options={}){const[name,...args]=tokens;if(!name)return out('REMOTE RONIN',[item('INFO','Type /help to see commands.')]);const handler=handlers[name.toLowerCase()];if(!handler)return out('UNKNOWN COMMAND',[item('ERROR',`Unknown command: /${name}`),item('INFO','Run /help for supported commands.')],false,{exitCode:EXIT_CODE.FAILED});try{const result=await handler(args,options);if(result.data?.readOnly)return result;await log(result.ok?'OK':'WARN',name,`${result.title}: ${result.ok?'success':'failed'}`);return result;}catch(e){await log('ERROR',name,redact(e.message));return out('COMMAND FAILED',[item('ERROR',redact(e.message))],false,{exitCode:EXIT_CODE.FAILED});}}
+function print(result){console.log(`\n${C.bold}${C.gold}${result.title}${C.reset}`);for(const l of result.lines)console.log(l.raw?`${l.message}`:`${color(l.level)}[${l.level.padEnd(5)}]${C.reset} ${l.message}`);}
 function portraitArt(){const r=C.red,w=C.white,g=C.gray,d=C.muted,z=C.reset;return[
  `${r}██${z}  ${g}▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄${z}  ${r}██${z}`,
  `${r}██${z} ${w}█${g}▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀${w}█${z} ${r}██${z}`,
@@ -240,20 +246,11 @@ async function renderBanner(tools){
 
 const ask=(rl,question)=>new Promise(resolve=>rl.question(question,answer=>resolve(answer.trim())));
 async function setupWizard(rl){
- console.log(`\n${C.bold}${C.gold}INSTALLATION MENU${C.reset}`);
- console.log(`${C.white}1.${C.reset} Required core + remote access`);
- console.log(`${C.white}2.${C.reset} AI developer tools`);
- console.log(`${C.white}3.${C.reset} Browser verification (Playwright + Chromium)`);
- console.log(`${C.white}4.${C.reset} Everything recommended`);
- console.log(`${C.white}5.${C.reset} Verify only / install nothing`);
- console.log(`${C.white}0.${C.reset} Cancel`);
- const choice=await ask(rl,`${C.gold}Select [0-5]: ${C.reset}`); const selections={'1':'required','2':'ai','3':'browser','4':'recommended'}; const selection=selections[choice];
- if(choice==='5'){print(await execute(['doctor']));return;} if(!selection){console.log(`${C.muted}Setup cancelled. No system changes were made.${C.reset}`);return;}
- const names={required:'Node.js/npm, Git, and Chrome Remote Desktop setup',ai:'Codex, Claude Code, and OpenCode setup',browser:'Playwright and Chromium in this repository',recommended:'all core, remote, editor, AI, and browser components'};
- console.log(`${C.yellow}Selected: ${names[selection]}.${C.reset}`);
- const approved=(await ask(rl,`${C.yellow}Install now? This may download software and request Windows approval. [y/N]: ${C.reset}`)).toLowerCase();
- if(!['y','yes'].includes(approved)){console.log(`${C.muted}Installation cancelled. No system changes were made.${C.reset}`);return;}
- console.log(`${C.gold}Installing and verifying selected components...${C.reset}`); print(await execute(['setup','install',selection,'--yes']));
+ console.log(`\n${C.bold}${C.gold}REMOTERONIN SETUP${C.reset}`);
+ for(const line of setupPlan)console.log(`${C.white}•${C.reset} ${line}`);
+ const approved=(await ask(rl,`\n${C.yellow}Continue? This may download software, request Windows approval, and disable plugged-in sleep. [y/N]: ${C.reset}`)).toLowerCase();
+ if(!['y','yes'].includes(approved)){console.log(`${C.muted}Setup cancelled. No system changes were made.${C.reset}`);return;}
+ print(await execute(['setup'],{approved:true,noPrompt:true}));
 }
 async function interactive(){await banner();const tools=await detectTools();console.log(`${C.gold}${C.bold}AVAILABLE TOOLS${C.reset}`);for(const t of tools)console.log(`${t.healthy?C.green:C.gray}${t.installed?'●':'○'} ${t.name.padEnd(18)} ${t.installed?t.version:'NOT FOUND'}${C.reset}`);console.log(`\n${C.muted}Real host detection · No simulated data · Type /help${C.reset}\n`);const rl=readline.createInterface({input:process.stdin,output:process.stdout,terminal:true,historySize:100});const prompt=()=>rl.question(`${C.green}devremote@aryan:~$ ${C.reset}`,async raw=>{if(raw.trim()==='/exit'||raw.trim()==='exit'){rl.close();return;}if(raw.trim()==='/clear'||raw.trim()==='clear'){await banner();prompt();return;}try{const result=await execute(parseInput(raw));print(result);if(result.data?.setupWizard)await setupWizard(rl);}catch(e){print(out('PARSE ERROR',[item('ERROR',e.message)],false));}prompt();});rl.on('SIGINT',()=>rl.close());rl.on('close',()=>{console.log(`\n${C.muted}DevRemote session closed.${C.reset}`);});prompt();}
 async function modernInteractive(){
@@ -270,5 +267,16 @@ async function modernInteractive(){
  rl.on('close',()=>{console.log(`\n${C.muted}RemoteRonin session closed.${C.reset}`);});
  prompt();
 }
-async function main(){const args=process.argv.slice(2);if(args.includes('--version')||args[0]==='version'){console.log('0.1.0');return;}if(args[0]==='--help'){print(await execute(['help']));return;}if(args.length){const result=await execute(args);print(result);if(!result.ok)process.exitCode=1;}else await modernInteractive();}
+function exitWhenFlushed(code){
+ const finish=()=>process.exit(code);
+ if(process.stdout.writableLength===0)finish();
+ else process.stdout.write('',finish);
+}
+async function main(){const args=process.argv.slice(2);if(args.includes('--version')||args[0]==='version'){console.log('0.1.0');exitWhenFlushed(0);return;}if(args[0]==='--help'){print(await execute(['help']));exitWhenFlushed(0);return;}if(args.length){
+ const result=await execute(args);print(result);
+ const exitCode=Number.isInteger(result.data?.exitCode)?result.data.exitCode:result.ok?0:1;
+ // A one-shot command must always terminate: a started daemon can hold inherited
+ // stdio handles open and keep the event loop alive after the report is printed.
+ exitWhenFlushed(exitCode);return;}
+ await modernInteractive();}
 if(import.meta.url===pathToFileURL(process.argv[1]).href)await main();

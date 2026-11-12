@@ -1,0 +1,772 @@
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
+import {
+  SetupState,
+  STAGE_NAMES,
+  EXIT_CODE,
+  aggregateState,
+  exitCodeForState,
+  isSatisfied
+} from './constants.js';
+import { createExec, defaultIsProcessAlive } from './exec.js';
+import { createLogger, createFileSink } from './logger.js';
+import { detectHost, probeInternet, summariseHost } from './preflight.js';
+import { inspectClaude } from './claude.js';
+import { inspectCodex, startCodexDaemon } from './codex.js';
+import { configureCodexDesktop } from './codex-desktop.js';
+import { configureKeepAwake, readAcStandbySeconds } from './power.js';
+import { launchDetached } from './supervisor.js';
+import { sleepDefault } from './util.js';
+
+/**
+ * The RemoteRonin setup engine.
+ *
+ * There is exactly one implementation of the setup pipeline. The interactive
+ * `/setup` wizard, the non-interactive CLI and `remoteronin.ps1` all call into
+ * this module, so approval rules and verification can never drift apart.
+ */
+
+const READY_STATES = new Set([SetupState.ENABLED, SetupState.ALREADY_ENABLED]);
+
+const OK_LABELS = new Map([
+  [SetupState.ENABLED, 'OK'],
+  [SetupState.ALREADY_ENABLED, 'OK']
+]);
+
+export function checkLabel(state) {
+  if (OK_LABELS.has(state)) return 'OK';
+  switch (state) {
+    case SetupState.LOGIN_REQUIRED: return 'LOGIN';
+    case SetupState.BLOCKED_BY_POLICY: return 'POLICY';
+    case SetupState.MANUAL_ACTION_REQUIRED: return 'MANUAL';
+    case SetupState.UNSUPPORTED: return 'UNSUPPORTED';
+    case SetupState.FAILED: return 'FAILED';
+    case SetupState.DISABLED: return 'DISABLED';
+    default: return 'UNKNOWN';
+  }
+}
+
+/**
+ * Overall verification verdict.
+ *
+ * PAIRING REQUIRED is deliberately not READY: a phone has to connect before the
+ * claim is true, and that cannot be proven from the host.
+ */
+export function overallStatus(checks, { pairingVerified = false } = {}) {
+  // A non-blocking check is informational unless it reports a hard problem.
+  const blocking = checks.filter((check) => check.blocking !== false || [
+    SetupState.FAILED,
+    SetupState.LOGIN_REQUIRED,
+    SetupState.BLOCKED_BY_POLICY,
+    SetupState.UNKNOWN
+  ].includes(check.state));
+  const states = blocking.map((check) => check.state);
+  if (states.includes(SetupState.FAILED)) return { status: 'FAILED', exitCode: EXIT_CODE.FAILED };
+  if (states.includes(SetupState.LOGIN_REQUIRED)) return { status: 'LOGIN REQUIRED', exitCode: EXIT_CODE.LOGIN_REQUIRED };
+  if (states.includes(SetupState.BLOCKED_BY_POLICY)) return { status: 'BLOCKED BY POLICY', exitCode: EXIT_CODE.BLOCKED_BY_POLICY };
+  if (!pairingVerified) return { status: 'PAIRING REQUIRED', exitCode: EXIT_CODE.MANUAL_ACTION_REQUIRED };
+  if (states.includes(SetupState.UNKNOWN)) return { status: 'UNKNOWN', exitCode: EXIT_CODE.UNKNOWN };
+  if (states.includes(SetupState.UNSUPPORTED)) return { status: 'UNSUPPORTED', exitCode: EXIT_CODE.UNSUPPORTED };
+  if (states.includes(SetupState.MANUAL_ACTION_REQUIRED)) return { status: 'MANUAL ACTION REQUIRED', exitCode: EXIT_CODE.MANUAL_ACTION_REQUIRED };
+  if (states.includes(SetupState.DISABLED)) return { status: 'NOT READY', exitCode: EXIT_CODE.MANUAL_ACTION_REQUIRED };
+  return { status: 'READY', exitCode: EXIT_CODE.READY };
+}
+
+/** Persisted, non-secret setup state (used for rollback and supervision ids). */
+export function createStateStore({ file, fsModule = fs } = {}) {
+  return {
+    async read() {
+      if (!file) return {};
+      try {
+        return JSON.parse(await fsModule.readFile(file, 'utf8'));
+      } catch {
+        return {};
+      }
+    },
+    async write(value) {
+      if (!file) return;
+      await fsModule.mkdir(path.dirname(file), { recursive: true });
+      const temporary = `${file}.tmp`;
+      await fsModule.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+      await fsModule.rename(temporary, file);
+    }
+  };
+}
+
+export function createSetupSystem(options = {}) {
+  const {
+    exec = createExec(),
+    platform = process.platform,
+    arch = process.arch,
+    env = process.env,
+    homeDir = os.homedir(),
+    nodeVersion = process.version,
+    release = os.release(),
+    now = () => new Date(),
+    sleep = sleepDefault,
+    isProcessAlive = defaultIsProcessAlive,
+    pathExists = (candidate) => {
+      if (!candidate) return false;
+      try {
+        if (fsSync.existsSync(candidate)) return true;
+      } catch {
+        // fall through to the directory listing
+      }
+      // Unix-domain socket files on Windows fail `stat` with EACCES, so the parent
+      // directory listing is the reliable presence check.
+      try {
+        return fsSync.readdirSync(path.dirname(candidate)).includes(path.basename(candidate));
+      } catch {
+        return false;
+      }
+    },
+    launch = (command, args) => launchDetached(command, args),
+    internetProbe = probeInternet,
+    stateStore = null,
+    logFile = null,
+    scriptPath = null,
+    enableDesktop = true
+  } = options;
+
+  const hostDeps = { exec, platform, arch, env, homeDir, nodeVersion, release, internetProbe };
+
+  function makeLogger({ readOnly = false } = {}) {
+    if (readOnly) return createLogger({ readOnly: true, write: null, now });
+    return createLogger({ write: logFile ? createFileSink({ file: logFile }) : null, now });
+  }
+
+  async function preflight() {
+    return detectHost(hostDeps);
+  }
+
+  /**
+   * Prefer the executable path preflight actually found (npm installs Codex as a
+   * `.cmd`/`.ps1` shim that a bare spawn cannot resolve) but only when that path
+   * really exists, so a stale detection never breaks the probe.
+   */
+  function cliFor(host, id, fallback) {
+    const candidate = host?.[id]?.path;
+    try {
+      if (candidate && fsSync.existsSync(candidate)) return candidate;
+    } catch {
+      // fall through to the bare command name
+    }
+    return fallback;
+  }
+
+  async function inspectClaudeProvider({ allowLogin, host = null }) {
+    return inspectClaude({
+      exec,
+      launch,
+      sleep,
+      allowLogin,
+      now,
+      command: cliFor(host, 'claudeCode', 'claude')
+    });
+  }
+
+  async function inspectCodexProvider({ enableDaemon, host = null }) {
+    return inspectCodex({ exec, enableDaemon, command: cliFor(host, 'codexCli', 'codex') });
+  }
+
+  async function runDesktop({ verifyOnly = false } = {}) {
+    if (!enableDesktop) return { state: SetupState.UNSUPPORTED, reason: 'desktop automation disabled' };
+    return configureCodexDesktop({
+      exec,
+      scriptPath: scriptPath || path.resolve('scripts', 'enable-codex-desktop-remote.ps1'),
+      enableKeepAwake: !verifyOnly,
+      verifyOnly
+    });
+  }
+
+  /**
+   * Read-only verification. Performs no writes and starts no processes.
+   */
+  async function runVerify({ pairingVerified = false, providers = ['codex', 'claude'] } = {}) {
+    const log = makeLogger({ readOnly: true });
+    const host = await preflight();
+
+    const [claude, codex] = await Promise.all([
+      inspectClaudeProvider({ allowLogin: false, host }).catch((error) => ({
+        installed: false,
+        state: SetupState.UNKNOWN,
+        error: error?.message ?? 'inspect failed'
+      })),
+      inspectCodexProvider({ enableDaemon: false, host }).catch((error) => ({
+        installed: false,
+        state: SetupState.UNKNOWN,
+        error: error?.message ?? 'inspect failed'
+      }))
+    ]);
+
+    const desktop = await runDesktop({ verifyOnly: true }).catch(() => ({
+      state: SetupState.UNKNOWN,
+      allowConnections: SetupState.UNKNOWN,
+      keepAwake: SetupState.UNKNOWN
+    }));
+
+    const power = await readAcStandbySeconds({ exec }).catch(() => ({ seconds: null, state: SetupState.UNKNOWN }));
+
+    // Read-only process verification: pids recorded by the last setup run are
+    // confirmed alive rather than assumed.
+    const persisted = stateStore ? await stateStore.read().catch(() => ({})) : {};
+    const claudePid = persisted?.services?.claude?.pid;
+    const codexPid = persisted?.services?.codex?.pid;
+    const codexSocket = persisted?.services?.codex?.socketPath;
+    const claudeSession = Number.isInteger(claudePid) && isProcessAlive(claudePid)
+      ? SetupState.ENABLED
+      : SetupState.UNKNOWN;
+    const daemonAlive = (Number.isInteger(codexPid) && isProcessAlive(codexPid))
+      || Boolean(codexSocket && pathExists(codexSocket))
+      // Codex Desktop owns the daemon on some builds and publishes neither a pid
+      // nor a socket, so the provider's own `alreadyRunning` attestation is used.
+      || persisted?.services?.codex?.attested === true
+      || (persisted?.services?.codex?.appManaged === true && desktop?.allowConnections === SetupState.ENABLED);
+    const daemonState = daemonAlive ? SetupState.ENABLED : SetupState.UNKNOWN;
+
+    const checks = buildChecks({
+      host,
+      claude: { ...claude, session: claudeSession },
+      codex,
+      desktop,
+      power,
+      daemon: { state: daemonState },
+      pairingVerified,
+      providers
+    });
+    const verdict = overallStatus(checks, { pairingVerified });
+
+    await log.record({ stage: 'VERIFY', component: 'pipeline', status: verdict.status, category: 'verify' });
+
+    return {
+      mode: 'verify',
+      readOnly: true,
+      checks,
+      status: verdict.status,
+      exitCode: verdict.exitCode,
+      host,
+      claude,
+      codex,
+      desktop,
+      power,
+      log: log.records
+    };
+  }
+
+  /**
+   * Full setup pipeline. `approved` gates every mutating action.
+   */
+  async function runSetup({
+    mode = 'setup',
+    approved = false,
+    allowInstall = true,
+    allowLogin = true,
+    allowPower = true,
+    repairOnly = false,
+    pairingVerified = false,
+    providers = ['codex', 'claude']
+  } = {}) {
+    const selected = new Set(Array.isArray(providers) && providers.length ? providers : ['codex', 'claude']);
+    const wantCodex = selected.has('codex');
+    const wantClaude = selected.has('claude');
+    const log = makeLogger();
+    const stages = [];
+    const startedAt = now();
+    let loginLaunched = false;
+
+    const record = async (entry) => log.record(entry);
+
+    // ── PREFLIGHT ────────────────────────────────────────────────────────────
+    const preflightStarted = Date.now();
+    const host = await preflight();
+    const hostSummary = summariseHost(host);
+    stages.push({
+      name: 'PREFLIGHT',
+      state: host.windows.supported ? (hostSummary.ready ? SetupState.ENABLED : SetupState.FAILED) : SetupState.UNSUPPORTED,
+      lines: [
+        `Windows ${host.windows.major ?? '?'} · ${host.arch} · ${host.elevated === true ? 'elevated' : host.elevated === false ? 'standard user' : 'elevation UNKNOWN'}`,
+        `Node.js ${host.node.version} · npm ${host.npm.version || 'UNKNOWN'} · Git ${host.git.version || 'UNKNOWN'}`,
+        `Internet: ${host.internet === true ? 'ONLINE' : host.internet === false ? 'OFFLINE' : 'UNKNOWN'}`,
+        `Codex CLI: ${host.codexCli.installed ? host.codexCli.version || 'INSTALLED' : 'NOT FOUND'} · Codex Desktop: ${host.codexDesktop.installed ? (host.codexDesktop.running ? 'RUNNING' : 'INSTALLED') : 'NOT FOUND'}`,
+        `Claude Code: ${host.claudeCode.installed ? host.claudeCode.version || 'INSTALLED' : 'NOT FOUND'}`,
+        `Windows UI Automation: ${host.uiAutomation}`
+      ],
+      data: host
+    });
+    await record({ stage: 'PREFLIGHT', component: 'host', status: stages[0].state, durationMs: Date.now() - preflightStarted });
+
+    if (!host.windows.supported) {
+      stages.push(approvalStage(false, 'This host is not a supported Windows 10 or newer system.'));
+      return finish({ stages, log, startedAt, mode, loginLaunched, pairingVerified, host });
+    }
+
+    // ── APPROVAL ─────────────────────────────────────────────────────────────
+    if (!approved) {
+      stages.push(approvalStage(false));
+      await record({ stage: 'APPROVAL', component: 'pipeline', status: SetupState.MANUAL_ACTION_REQUIRED, category: 'approval-required' });
+      return finish({ stages, log, startedAt, mode, loginLaunched, pairingVerified, host });
+    }
+    stages.push(approvalStage(true));
+
+    // ── INSTALL ──────────────────────────────────────────────────────────────
+    const installStart = Date.now();
+    let install = { state: SetupState.ALREADY_ENABLED, lines: ['All required prerequisites are already installed.'] };
+    if (allowInstall) install = await installPrerequisites({ host, approved, exec, repairOnly });
+    stages.push({ name: 'INSTALL', state: install.state, lines: install.lines });
+    await record({ stage: 'INSTALL', component: 'prerequisites', status: install.state, durationMs: Date.now() - installStart });
+
+    // ── AUTH CHECK ───────────────────────────────────────────────────────────
+    const authStart = Date.now();
+    let claude = { state: SetupState.UNSUPPORTED, installed: false, skipped: !wantClaude };
+    let codex = { state: SetupState.UNSUPPORTED, installed: false, skipped: !wantCodex };
+    if (wantClaude) {
+      try {
+        claude = await inspectClaudeProvider({ allowLogin: allowLogin && !repairOnly ? true : allowLogin, host });
+        if (allowLogin && claude.state === SetupState.LOGIN_REQUIRED && claude.loginAttempted) loginLaunched = true;
+      } catch (error) {
+        claude = { state: SetupState.FAILED, installed: false, error: error?.message };
+      }
+    }
+    if (wantCodex) {
+      try {
+        codex = await inspectCodexProvider({ enableDaemon: false, host });
+      } catch (error) {
+        codex = { state: SetupState.FAILED, installed: false, error: error?.message };
+      }
+    }
+    stages.push({
+      name: 'AUTH_CHECK',
+      state: aggregateState([wantClaude ? claude.state : null, wantCodex ? codex.state : null]),
+      lines: [
+        wantClaude ? `Claude authentication: ${label(claude.auth)}` : 'Claude: NOT SELECTED (skipped)',
+        wantCodex ? `Codex authentication: ${label(codex.auth)}` : 'Codex: NOT SELECTED (skipped)'
+      ]
+    });
+    await record({ stage: 'AUTH_CHECK', component: 'providers', status: stages.at(-1).state, durationMs: Date.now() - authStart });
+
+    // ── CLAUDE CONFIGURATION ─────────────────────────────────────────────────
+    const claudeStart = Date.now();
+    if (wantClaude) {
+      stages.push({
+        name: 'CLAUDE_CONFIGURATION',
+        state: claude.state ?? SetupState.UNKNOWN,
+        lines: [
+          `Claude Code version: ${claude.version || 'UNKNOWN'}`,
+          `Claude remote control capability: ${label(claude.capability)}`,
+          `Claude remote control default: ${label(claude.preference?.state)}`,
+          ...(claude.details || [])
+        ]
+      });
+    } else {
+      stages.push({
+        name: 'CLAUDE_CONFIGURATION',
+        state: SetupState.UNSUPPORTED,
+        skipped: true,
+        lines: ['Claude was not selected, so nothing was installed, configured, or verified.']
+      });
+    }
+    await record({ stage: 'CLAUDE_CONFIGURATION', component: 'claude', status: claude.state, durationMs: Date.now() - claudeStart });
+
+    // ── CODEX CONFIGURATION ──────────────────────────────────────────────────
+    const codexStart = Date.now();
+    let codexConfigured = codex;
+    if (wantCodex) {
+      try {
+        codexConfigured = await inspectCodexProvider({ enableDaemon: !repairOnly || codex.daemonAutoStart === SetupState.DISABLED, host });
+      } catch (error) {
+        codexConfigured = { ...codex, state: SetupState.FAILED, error: error?.message };
+      }
+    }
+    stages.push({
+      name: 'CODEX_CONFIGURATION',
+      state: wantCodex ? codexConfigured.state : SetupState.UNSUPPORTED,
+      skipped: !wantCodex,
+      lines: wantCodex
+        ? [
+          `Codex daemon auto-start: ${label(codexConfigured.daemonAutoStart)}`,
+          // The remote-control daemon is started after DESKTOP_SETTINGS on purpose:
+          // when Codex Desktop is present, the app owns that daemon and a separately
+          // started one makes the app's own toggle fail with "Could not enable remote control".
+          'Codex remote daemon: started after the desktop settings stage',
+          ...(codexConfigured.details || [])
+        ]
+        : ['Codex was not selected, so nothing was installed, configured, or verified.']
+    });
+    await record({ stage: 'CODEX_CONFIGURATION', component: 'codex', status: codexConfigured.state, durationMs: Date.now() - codexStart });
+
+    // ── DESKTOP SETTINGS ─────────────────────────────────────────────────────
+    const desktopStart = Date.now();
+    let desktop = { state: SetupState.UNSUPPORTED, appFound: null, allowConnections: SetupState.UNSUPPORTED, keepAwake: SetupState.UNSUPPORTED };
+    if (wantCodex) {
+      try {
+        desktop = await runDesktop({ verifyOnly: false });
+      } catch (error) {
+        desktop = { state: SetupState.UNKNOWN, reason: 'UI Automation failed' };
+      }
+    }
+    stages.push({
+      name: 'DESKTOP_SETTINGS',
+      state: wantCodex ? desktop.state : SetupState.UNSUPPORTED,
+      skipped: !wantCodex,
+      lines: wantCodex
+        ? [
+          `Codex Desktop found: ${desktop.appFound === true ? 'YES' : desktop.appFound === false ? 'NO' : 'UNKNOWN'}`,
+          `Settings opened: ${desktop.settingsOpened === true ? 'YES' : 'UNKNOWN'}`,
+          `Allow connections: ${label(desktop.allowConnections)}`,
+          `Keep this PC awake (app): ${label(desktop.keepAwake)}`,
+          ...(desktop.reason ? [desktop.reason] : [])
+        ]
+        : ['Codex Desktop settings were skipped because Codex was not selected.']
+    });
+    await record({ stage: 'DESKTOP_SETTINGS', component: 'codex-desktop', status: desktop.state, durationMs: Date.now() - desktopStart });
+
+    // ── KEEP AWAKE ───────────────────────────────────────────────────────────
+    const powerStart = Date.now();
+    const power = await configureKeepAwake({ exec, approved: allowPower }).catch(() => ({
+      state: SetupState.UNKNOWN,
+      previousSeconds: null,
+      currentSeconds: null
+    }));
+    if (power.state === SetupState.ENABLED && Number.isInteger(power.previousSeconds) && stateStore) {
+      const existing = await stateStore.read().catch(() => ({}));
+      await stateStore.write({
+        ...existing,
+        keepAwake: { previousSeconds: power.previousSeconds, changedAt: now().toISOString() }
+      }).catch(() => {});
+    }
+    stages.push({
+      name: 'KEEP_AWAKE',
+      state: power.state,
+      lines: [
+        `Plugged-in standby: ${power.currentSeconds === 0 ? 'DISABLED (stays awake)' : power.currentSeconds === null ? 'UNKNOWN' : `${power.currentSeconds}s`}`,
+        power.detail || ''
+      ].filter(Boolean)
+    });
+    await record({ stage: 'KEEP_AWAKE', component: 'windows-power', status: power.state, durationMs: Date.now() - powerStart });
+
+    // ── START SERVICES ───────────────────────────────────────────────────────
+    const servicesStart = Date.now();
+    const services = await startServices({
+      claude,
+      codex: codexConfigured,
+      daemon: { state: SetupState.UNKNOWN, pid: null },
+      desktop,
+      approved,
+      claudeCommand: cliFor(host, 'claudeCode', 'claude'),
+      codexCommand: cliFor(host, 'codexCli', 'codex')
+    });
+    const daemon = services.daemon;
+    stages.push({ name: 'START_SERVICES', state: services.state, lines: services.lines });
+    await record({ stage: 'START_SERVICES', component: 'supervisor', status: services.state, durationMs: Date.now() - servicesStart });
+
+    // Record what actually started so `/setup verify` can confirm it independently.
+    claude = { ...claude, session: services.claudeSession };
+    if (stateStore) {
+      const existing = await stateStore.read().catch(() => ({}));
+      await stateStore.write({
+        ...existing,
+        services: {
+          claude: { pid: services.claudePid, state: services.claudeSession, checkedAt: now().toISOString() },
+          codex: { pid: services.codexPid, socketPath: daemon.socketPath ?? null, attested: daemon.attested === true, appManaged: daemon.appManaged === true, state: daemon.state, checkedAt: now().toISOString() }
+        },
+        lastRun: { finishedAt: now().toISOString(), exitCode: null }
+      }).catch(() => {});
+    }
+
+    // ── VERIFY ───────────────────────────────────────────────────────────────
+    const verifyStart = Date.now();
+    const checks = buildChecks({
+      host,
+      claude,
+      codex: codexConfigured,
+      daemon,
+      desktop,
+      power,
+      pairingVerified,
+      providers: [...selected]
+    });
+    const verdict = overallStatus(checks, { pairingVerified });
+    stages.push({
+      name: 'VERIFY',
+      state: checks.some((check) => check.state === SetupState.FAILED) ? SetupState.FAILED : verdict.status === 'READY' ? SetupState.ENABLED : SetupState.MANUAL_ACTION_REQUIRED,
+      lines: checks.map((check) => `[${checkLabel(check.state)}] ${check.label}`),
+      data: checks
+    });
+    await record({ stage: 'VERIFY', component: 'pipeline', status: verdict.status, durationMs: Date.now() - verifyStart });
+
+    // ── FINAL REPORT ─────────────────────────────────────────────────────────
+    const report = buildReport({
+      claude,
+      codex: codexConfigured,
+      daemon,
+      desktop,
+      power,
+      services,
+      verdict,
+      loginLaunched,
+      providers: [...selected]
+    });
+    stages.push({ name: 'FINAL_REPORT', state: verdict.exitCode === 0 ? SetupState.ENABLED : SetupState.MANUAL_ACTION_REQUIRED, lines: report.lines });
+
+    return finish({ stages, log, startedAt, mode, loginLaunched, pairingVerified, host, checks, verdict, report });
+  }
+
+  function approvalStage(approvedFlag, reason = null) {
+    return {
+      name: 'APPROVAL',
+      state: approvedFlag ? SetupState.ENABLED : SetupState.MANUAL_ACTION_REQUIRED,
+      lines: approvedFlag
+        ? ['Approved: installing prerequisites, configuring provider remote control, and changing the plugged-in keep-awake setting.']
+        : [reason || 'No system changes were made because approval was not granted.']
+    };
+  }
+
+  async function installPrerequisites({ host, approved }) {
+    const targets = [
+      { name: 'Node.js LTS', package: 'OpenJS.NodeJS.LTS', present: host.node?.installed },
+      { name: 'Git', package: 'Git.Git', present: host.git?.installed }
+    ].filter((target) => !target.present);
+
+    if (targets.length === 0) {
+      return { state: SetupState.ALREADY_ENABLED, lines: ['Node.js, npm and Git are already installed.'] };
+    }
+    if (!approved) {
+      return { state: SetupState.MANUAL_ACTION_REQUIRED, lines: [`Missing: ${targets.map((t) => t.name).join(', ')}.`] };
+    }
+    if (!host.winget?.installed) {
+      return { state: SetupState.UNSUPPORTED, lines: ['Windows Package Manager is unavailable, so missing prerequisites cannot be installed automatically.'] };
+    }
+
+    const lines = [];
+    let state = SetupState.ENABLED;
+    for (const target of targets) {
+      const installed = await exec('winget.exe', [
+        'install', '--id', target.package, '--exact', '--source', 'winget',
+        '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity'
+      ], { timeout: 900000 });
+      if (installed.code === 0) {
+        lines.push(`${target.name}: installation completed. Reopen the terminal so PATH refreshes.`);
+        state = SetupState.MANUAL_ACTION_REQUIRED;
+      } else {
+        lines.push(`${target.name}: installation failed (exit ${installed.code}).`);
+        state = SetupState.FAILED;
+      }
+    }
+    return { state, lines };
+  }
+
+  async function startServices({ claude, codex, daemon: initialDaemon, desktop = null, approved, claudeCommand = 'claude', codexCommand = 'codex' }) {
+    const lines = [];
+    let state = SetupState.UNKNOWN;
+    let claudeSession = SetupState.UNSUPPORTED;
+    let claudePid = null;
+
+    // When Codex Desktop is present and its "Allow connections" toggle is verified
+    // ON, the desktop app owns the remote-control daemon. Starting a second daemon
+    // from the CLI makes the app fail with "Could not enable remote control" and
+    // leaves the relay connection flapping, so the app is left in charge.
+    const appManaged = desktop?.allowConnections === SetupState.ENABLED;
+    let daemon = initialDaemon ?? { state: SetupState.UNKNOWN, pid: null };
+    if (appManaged) {
+      // The app owns the daemon and its own relay connection. Do NOT call
+      // `codex remote-control start` here: a second daemon makes the app's toggle
+      // fail with "Could not enable remote control" and the setting stops holding.
+      daemon = { state: SetupState.ENABLED, pid: null, socketPath: null, appManaged: true, attested: true };
+    } else if (codex?.auth === SetupState.ENABLED && codex?.capability === SetupState.ENABLED) {
+      try {
+        daemon = await startCodexDaemon({ exec, isProcessAlive, pathExists, sleep, command: codexCommand });
+      } catch {
+        daemon = { state: SetupState.FAILED, pid: null };
+      }
+    }
+
+    if (daemon.state === SetupState.ENABLED) {
+      lines.push(daemon.appManaged
+        ? 'Codex remote daemon: RUNNING (managed by Codex Desktop).'
+        : `Codex remote daemon: RUNNING${daemon.pid ? ` (pid ${daemon.pid})` : ''}.`);
+      state = SetupState.ENABLED;
+    } else {
+      lines.push(`Codex remote daemon: ${label(daemon.state)}.`);
+      state = daemon.state === SetupState.LOGIN_REQUIRED ? SetupState.LOGIN_REQUIRED : SetupState.MANUAL_ACTION_REQUIRED;
+    }
+
+    const claudeCapable = claude.auth === SetupState.ENABLED && claude.capability === SetupState.ENABLED;
+    if (claudeCapable) {
+      if (!approved) {
+        lines.push('Claude remote session: not started because approval was withheld.');
+        claudeSession = SetupState.MANUAL_ACTION_REQUIRED;
+        if (state === SetupState.ENABLED) state = SetupState.MANUAL_ACTION_REQUIRED;
+      } else {
+        try {
+          const session = await launch(claudeCommand, ['remote-control']);
+          claudePid = session?.pid ?? null;
+          const alive = session?.pid ? isProcessAlive(session.pid) : false;
+          claudeSession = alive ? SetupState.ENABLED : SetupState.UNKNOWN;
+          lines.push(alive ? `Claude remote session: STARTED (pid ${session.pid}).` : 'Claude remote session: started but its process could not be confirmed.');
+          if (!alive && state === SetupState.ENABLED) state = SetupState.UNKNOWN;
+        } catch {
+          lines.push('Claude remote session: FAILED to start.');
+          claudeSession = SetupState.FAILED;
+          state = SetupState.FAILED;
+        }
+      }
+    } else {
+      lines.push(`Claude remote session: ${label(claude.state)}.`);
+      claudeSession = claude.state === SetupState.LOGIN_REQUIRED ? SetupState.LOGIN_REQUIRED : SetupState.UNSUPPORTED;
+      if (state === SetupState.ENABLED) state = SetupState.MANUAL_ACTION_REQUIRED;
+    }
+
+    if (!lines.length) lines.push('No long-running services were required.');
+    return { state, lines, claudeSession, claudePid, codexPid: daemon.pid ?? null, daemon };
+  }
+
+  function finish({ stages, log, startedAt, mode, loginLaunched, pairingVerified, host, checks = null, verdict = null, report = null }) {
+    const summary = verdict || {
+      status: stages.some((stage) => stage.state === SetupState.FAILED) ? 'FAILED' : 'MANUAL ACTION REQUIRED',
+      exitCode: stages.some((stage) => stage.state === SetupState.FAILED)
+        ? EXIT_CODE.FAILED
+        : EXIT_CODE.MANUAL_ACTION_REQUIRED
+    };
+    const state = exitCodeToState(summary.exitCode);
+    return {
+      mode,
+      stages,
+      checks,
+      status: summary.status,
+      exitCode: summary.exitCode,
+      state,
+      report,
+      host,
+      loginLaunched: Boolean(loginLaunched),
+      pairingVerified,
+      durationMs: now().getTime() - startedAt.getTime(),
+      log: log.records
+    };
+  }
+
+  async function runRepair(options = {}) {
+    return runSetup({ ...options, mode: 'repair', repairOnly: true });
+  }
+
+  return { runSetup, runVerify, runRepair, preflight, options };
+}
+
+function exitCodeToState(exitCode) {
+  switch (exitCode) {
+    case EXIT_CODE.READY: return SetupState.ENABLED;
+    case EXIT_CODE.FAILED: return SetupState.FAILED;
+    case EXIT_CODE.LOGIN_REQUIRED: return SetupState.LOGIN_REQUIRED;
+    case EXIT_CODE.BLOCKED_BY_POLICY: return SetupState.BLOCKED_BY_POLICY;
+    case EXIT_CODE.UNSUPPORTED: return SetupState.UNSUPPORTED;
+    case EXIT_CODE.UNKNOWN: return SetupState.UNKNOWN;
+    default: return SetupState.MANUAL_ACTION_REQUIRED;
+  }
+}
+
+function label(state) {
+  return state || SetupState.UNKNOWN;
+}
+
+export function buildChecks({ host, claude, codex, desktop, power, daemon = null, pairingVerified = false, providers = ['codex', 'claude'] }) {
+  const daemonState = daemon?.state ?? (codex?.daemon === SetupState.ENABLED ? SetupState.ENABLED : null);
+  const wantsClaude = providers.includes('claude');
+  const wantsCodex = providers.includes('codex');
+  const claudeChecks = !wantsClaude
+    // A provider the user does not use is skipped, and never blocks readiness.
+    ? []
+    : !claude?.installed
+      ? [{ id: 'claude-installed', label: 'Claude Code installed', state: SetupState.UNSUPPORTED, blocking: false, note: 'skipped' }]
+      : null;
+  const codexChecks = !wantsCodex
+    ? []
+    : !codex?.installed
+      ? [{ id: 'codex-installed', label: 'Codex CLI installed', state: SetupState.UNSUPPORTED, blocking: false, note: 'skipped' }]
+      : null;
+  const all = [
+    { id: 'claude-installed', label: 'Claude Code installed', state: claude?.installed ? SetupState.ENABLED : SetupState.UNSUPPORTED },
+    { id: 'claude-supported', label: 'Claude Code version supports remote control', state: claude?.supportedVersion ? SetupState.ENABLED : (claude?.installed ? SetupState.UNSUPPORTED : SetupState.UNKNOWN) },
+    { id: 'claude-auth', label: 'Claude authentication verified', state: claude?.auth ?? SetupState.UNKNOWN },
+    { id: 'claude-remote', label: 'Claude remote control enabled', state: claude?.capability ?? SetupState.UNKNOWN },
+    {
+      id: 'claude-preference',
+      label: 'Claude remote-control preference enabled',
+      state: claude?.preference?.state ?? SetupState.UNKNOWN,
+      // Builds without a `claude config` subcommand cannot store a preference;
+      // the session itself is the supported mechanism there, so this stays
+      // informational instead of blocking readiness forever.
+      blocking: claude?.configSupported !== false
+    },
+    { id: 'claude-session', label: 'Claude remote process ready', state: claude?.session ?? SetupState.UNKNOWN },
+    { id: 'codex-installed', label: 'Codex CLI installed', state: codex?.installed ? SetupState.ENABLED : SetupState.UNSUPPORTED },
+    { id: 'codex-auth', label: 'Codex authentication verified', state: codex?.auth ?? SetupState.UNKNOWN },
+    { id: 'codex-remote', label: 'Codex remote-control capability available', state: codex?.capability ?? SetupState.UNKNOWN },
+    { id: 'codex-autostart', label: 'Codex daemon auto-start enabled', state: codex?.daemonAutoStart ?? SetupState.UNKNOWN },
+    { id: 'codex-daemon', label: 'Codex remote daemon running', state: daemonState ?? SetupState.UNKNOWN },
+    { id: 'desktop-found', label: 'Codex Desktop found', state: desktop?.appFound ? SetupState.ENABLED : SetupState.UNKNOWN },
+    { id: 'allow-connections', label: 'Codex Desktop Allow connections enabled', state: desktop?.allowConnections ?? SetupState.UNKNOWN },
+    { id: 'keep-awake-app', label: 'Codex Desktop Keep this PC awake enabled', state: desktop?.keepAwake ?? SetupState.UNKNOWN },
+    { id: 'keep-awake-power', label: 'Plugged-in sleep disabled', state: power?.state ?? SetupState.UNKNOWN },
+    { id: 'online', label: 'Host is online and available', state: host?.internet === true ? SetupState.ENABLED : host?.internet === false ? SetupState.FAILED : SetupState.UNKNOWN },
+    { id: 'pairing', label: 'Mobile pairing verified', state: pairingVerified ? SetupState.ENABLED : SetupState.UNKNOWN }
+  ];
+  const desktopIds = ['desktop-found', 'allow-connections', 'keep-awake-app'];
+  const isClaude = (check) => check.id.startsWith('claude-');
+  const isCodex = (check) => check.id.startsWith('codex-') || desktopIds.includes(check.id);
+  return [
+    ...(claudeChecks ?? all.filter(isClaude)),
+    ...(codexChecks ?? all.filter(isCodex)),
+    ...all.filter((check) => !isClaude(check) && !isCodex(check))
+  ];
+}
+
+export function buildReport({ claude, codex, daemon, desktop, power, services, verdict, loginLaunched, providers = ['codex', 'claude'] }) {
+  const wantsClaude = providers.includes('claude');
+  const wantsCodex = providers.includes('codex');
+  const codexReady = codex?.auth === SetupState.ENABLED && codex?.capability === SetupState.ENABLED && (daemon?.state === SetupState.ENABLED);
+  const claudeReady = claude?.auth === SetupState.ENABLED && claude?.capability === SetupState.ENABLED;
+  const account = loginLaunched ? 'LOGIN STARTED' : 'EXISTING LOGIN USED';
+
+  const lines = [
+    `Codex remote control: ${!wantsCodex ? 'NOT SELECTED' : codexReady ? 'READY' : label(codex?.state)}`,
+    `Claude remote control: ${!wantsClaude ? 'NOT SELECTED' : claudeReady ? 'READY' : label(claude?.state)}`,
+    `Allow connections: ${!wantsCodex ? 'NOT SELECTED' : label(desktop?.allowConnections)}`,
+    `Keep this PC awake: ${!wantsCodex ? 'NOT SELECTED' : label(desktop?.keepAwake)}`,
+    `Plugged-in sleep: ${power?.state === SetupState.ENABLED || power?.state === SetupState.ALREADY_ENABLED ? 'DISABLED' : label(power?.state)}`,
+    `Background services: ${services?.state === SetupState.ENABLED ? 'RUNNING' : label(services?.state)}`,
+    `Account: ${account}`,
+    'Credentials accessed: NO'
+  ];
+
+  const closing = verdict.status === 'READY'
+    ? 'Your computer is ready for supported remote sessions.'
+    : `Overall status: ${verdict.status}`;
+
+  if (verdict.status === 'PAIRING REQUIRED') {
+    lines.push('Pair your phone from the official Codex or Claude app when you are ready; pairing codes are never generated, printed, or stored by RemoteRonin.');
+  }
+  if (verdict.status === 'LOGIN REQUIRED') {
+    lines.push('Sign in with the official provider CLI, then run /setup repair --yes. No password, MFA, or pairing code is ever entered by RemoteRonin.');
+  }
+
+  return { lines: [...lines, closing], verdict };
+}
+
+/** Render the verification block shown by `/setup verify`. */
+export function formatVerification(result) {
+  const lines = ['REMOTE SETUP VERIFICATION', ''];
+  for (const check of result.checks) {
+    lines.push(`[${checkLabel(check.state)}] ${check.label}`);
+  }
+  lines.push('', `Overall status: ${result.status}`);
+  return lines;
+}
+
+/** Render the completion block shown after a setup run. */
+export function formatReport(result) {
+  const lines = ['REMOTERONIN SETUP COMPLETE', ''];
+  if (result.report) lines.push(...result.report.lines);
+  else lines.push(`Overall status: ${result.status}`);
+  return lines;
+}

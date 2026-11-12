@@ -1,0 +1,60 @@
+/** Small, dependency-free helpers shared by every setup module. */
+
+const VERSION_PATTERN = /(\d+)\.(\d+)\.(\d+)/;
+
+export function parseVersion(value) {
+  const match = String(value || '').match(VERSION_PATTERN);
+  return match ? match.slice(1).map(Number) : null;
+}
+
+export function versionAtLeast(value, minimum) {
+  const current = parseVersion(value);
+  const required = parseVersion(minimum);
+  if (!current || !required) return false;
+  for (let index = 0; index < 3; index += 1) {
+    if (current[index] !== required[index]) return current[index] > required[index];
+  }
+  return true;
+}
+
+/** Parse the first JSON value found in a string; returns null when absent. */
+export function safeJson(text) {
+  if (typeof text !== 'string') return null;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // Provider CLIs sometimes print warnings first; try each line from the end.
+    const lines = trimmed.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      try {
+        return JSON.parse(lines[index]);
+      } catch {
+        // keep scanning
+      }
+    }
+  }
+  return null;
+}
+
+/** Last non-empty line of a command's output. */
+export function lastLine(text) {
+  const lines = String(text || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return lines.length ? lines[lines.length - 1] : '';
+}
+
+export function sleepDefault(ms) {
+  return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+}
+
+export function firstDefined(...values) {
+  return values.find((value) => value !== undefined && value !== null);
+}
+
+/** Normalise unknown/undefined booleans into a three-valued answer. */
+export function triState(value) {
+  if (value === true) return true;
+  if (value === false) return false;
+  return null;
+}
