@@ -109,7 +109,7 @@ That single command checks Windows, PowerShell, Node.js, npm, Git and winget, th
 
 ```text
 WHAT WOULD YOU LIKE TO SET UP?
-  1. Install the Eigi agent
+  1. Install the Eigi agent which has
      Claude, Codex and Chinese models like Kimi and GLM in one app
   2. Set up remote connection
      Control this PC from your phone with Chrome Remote Desktop, and keep it awake

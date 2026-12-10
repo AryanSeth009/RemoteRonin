@@ -53,7 +53,7 @@ export function planFor(providers = [], { eigi = true, scope = 'all' } = {}) {
 
 /** The three choices `/setup` offers. Each also works directly: `/setup eigi`, `/setup remote`, `/setup all`. */
 export const setupMenu = Object.freeze([
-  { scope: 'eigi', command: '/setup eigi', title: 'Install the Eigi agent', detail: 'Claude, Codex and Chinese models like Kimi and GLM in one app' },
+  { scope: 'eigi', command: '/setup eigi', title: 'Install the Eigi agent which has', detail: 'Claude, Codex and Chinese models like Kimi and GLM in one app' },
   { scope: 'remote', command: '/setup remote', title: 'Set up remote connection', detail: 'Control this PC from your phone with Chrome Remote Desktop, and keep it awake' },
   { scope: 'all', command: '/setup all', title: 'Set up everything in one command', detail: 'Both of the above' }
 ]);
