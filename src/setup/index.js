@@ -43,6 +43,8 @@ export {
   buildReport,
   overallStatus,
   resolveEigiChoice,
+  scopeParts,
+  SETUP_SCOPES,
   formatVerification,
   formatReport,
   checkLabel

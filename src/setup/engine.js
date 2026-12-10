@@ -29,6 +29,16 @@ import { sleepDefault } from './util.js';
  * `/setup repair --yes` never installs Eigi after the user declined it.
  * Without any answer, `/setup --yes` keeps the documented default and installs it.
  */
+/**
+ * What a run covers: `eigi` (the Eigi agent only), `remote` (Chrome Remote
+ * Desktop, phone and keep-awake only) or `all` (both, the default).
+ */
+export const SETUP_SCOPES = Object.freeze(['all', 'eigi', 'remote']);
+export function scopeParts(scope = 'all') {
+  const value = SETUP_SCOPES.includes(scope) ? scope : 'all';
+  return { scope: value, eigi: value !== 'remote', remote: value !== 'eigi' };
+}
+
 export function resolveEigiChoice(explicit, persisted) {
   if (explicit === true || explicit === false) return explicit;
   const saved = persisted?.preferences?.eigiDesktop;
@@ -214,7 +224,8 @@ export function createSetupSystem(options = {}) {
   /**
    * Read-only verification. Performs no writes and starts no processes.
    */
-  async function runVerify({ pairingVerified = false, providers = ['codex', 'claude'] } = {}) {
+  async function runVerify({ pairingVerified = false, providers = ['codex', 'claude'], scope = 'all' } = {}) {
+    const parts = scopeParts(scope);
     const log = makeLogger({ readOnly: true });
     const host = await preflight();
     const verifyClaude = providers.includes('claude');
@@ -268,9 +279,10 @@ export function createSetupSystem(options = {}) {
       daemon: { state: daemonState },
       pairingVerified,
       providers,
-      eigiWanted: resolveEigiChoice(null, persisted)
+      eigiWanted: resolveEigiChoice(null, persisted),
+      scope: parts.scope
     });
-    const verdict = overallStatus(checks, { pairingVerified });
+    const verdict = overallStatus(checks, { pairingVerified: pairingVerified || !parts.remote });
 
     await log.record({ stage: 'VERIFY', component: 'pipeline', status: verdict.status, category: 'verify' });
 
@@ -301,8 +313,10 @@ export function createSetupSystem(options = {}) {
     repairOnly = false,
     pairingVerified = false,
     providers = ['codex', 'claude'],
-    installEigi = null
+    installEigi = null,
+    scope = 'all'
   } = {}) {
+    const parts = scopeParts(scope);
     // An explicit empty list means "no separate Codex/Claude setup": Eigi Desktop
     // runs those models itself, so only the host, Eigi and remote access are set up.
     const selected = new Set(Array.isArray(providers) ? providers : ['codex', 'claude']);
@@ -353,8 +367,9 @@ export function createSetupSystem(options = {}) {
     // The Eigi Desktop answer is a preference, not a secret, so it is saved for
     // later verify and repair runs.
     const persistedBefore = stateStore ? await stateStore.read().catch(() => ({})) : {};
-    const eigiWanted = resolveEigiChoice(installEigi, persistedBefore);
-    if ((installEigi === true || installEigi === false) && stateStore) {
+    // `/setup remote` leaves Eigi Desktop alone; `/setup eigi` always means "install it".
+    const eigiWanted = parts.eigi && (parts.scope === 'eigi' ? true : resolveEigiChoice(installEigi, persistedBefore));
+    if (parts.scope !== 'remote' && (installEigi === true || installEigi === false) && stateStore) {
       await stateStore.write({
         ...persistedBefore,
         preferences: { ...(persistedBefore.preferences || {}), eigiDesktop: installEigi ? 'install' : 'declined' }
@@ -364,13 +379,13 @@ export function createSetupSystem(options = {}) {
     // ── INSTALL ──────────────────────────────────────────────────────────────
     const installStart = Date.now();
     let install = { state: SetupState.ALREADY_ENABLED, lines: ['All required prerequisites are already installed.'] };
-    if (allowInstall) install = await installPrerequisites({ host, approved, exec, repairOnly, eigiWanted });
+    if (allowInstall) install = await installPrerequisites({ host, approved, exec, repairOnly, eigiWanted, parts });
 
     // The chromoting service only starts after the user turns on remote access
     // with their Google account and their own PIN. That step stays manual, so
     // setup opens Google's official page for it and never touches the PIN.
     const crdService = chromeRemoteDesktopServiceState(host.chromeRemoteDesktop);
-    if (host.chromeRemoteDesktop?.installed && crdService === SetupState.MANUAL_ACTION_REQUIRED) {
+    if (parts.remote && host.chromeRemoteDesktop?.installed && crdService === SetupState.MANUAL_ACTION_REQUIRED) {
       const opened = await openChromeRemoteDesktopAccess({ exec }).catch(() => false);
       host.chromeRemoteDesktop.accessPageOpened = opened;
       install = {
@@ -502,11 +517,14 @@ export function createSetupSystem(options = {}) {
 
     // ── KEEP AWAKE ───────────────────────────────────────────────────────────
     const powerStart = Date.now();
-    const power = await configureKeepAwake({ exec, approved: allowPower }).catch(() => ({
-      state: SetupState.UNKNOWN,
-      previousSeconds: null,
-      currentSeconds: null
-    }));
+    // Keeping the PC awake is part of remote access, so `/setup eigi` skips it.
+    const power = !parts.remote
+      ? { state: SetupState.UNSUPPORTED, previousSeconds: null, currentSeconds: null, skipped: true }
+      : await configureKeepAwake({ exec, approved: allowPower }).catch(() => ({
+        state: SetupState.UNKNOWN,
+        previousSeconds: null,
+        currentSeconds: null
+      }));
     if (power.state === SetupState.ENABLED && Number.isInteger(power.previousSeconds) && stateStore) {
       const existing = await stateStore.read().catch(() => ({}));
       await stateStore.write({
@@ -517,7 +535,8 @@ export function createSetupSystem(options = {}) {
     stages.push({
       name: 'KEEP_AWAKE',
       state: power.state,
-      lines: [
+      skipped: power.skipped === true,
+      lines: power.skipped ? ['Not part of this run: keep-awake belongs to remote access (/setup remote).'] : [
         `Plugged-in standby: ${power.currentSeconds === 0 ? 'DISABLED (stays awake)' : power.currentSeconds === null ? 'UNKNOWN' : `${power.currentSeconds}s`}`,
         power.detail || ''
       ].filter(Boolean)
@@ -574,9 +593,10 @@ export function createSetupSystem(options = {}) {
       power,
       pairingVerified,
       providers: [...selected],
-      eigiWanted
+      eigiWanted,
+      scope: parts.scope
     });
-    const verdict = overallStatus(checks, { pairingVerified });
+    const verdict = overallStatus(checks, { pairingVerified: pairingVerified || !parts.remote });
     stages.push({
       name: 'VERIFY',
       state: checks.some((check) => check.state === SetupState.FAILED) ? SetupState.FAILED : verdict.status === 'READY' ? SetupState.ENABLED : SetupState.MANUAL_ACTION_REQUIRED,
@@ -597,7 +617,8 @@ export function createSetupSystem(options = {}) {
       verdict,
       loginLaunched,
       providers: [...selected],
-      eigiWanted
+      eigiWanted,
+      scope: parts.scope
     });
     stages.push({ name: 'FINAL_REPORT', state: verdict.exitCode === 0 ? SetupState.ENABLED : SetupState.MANUAL_ACTION_REQUIRED, lines: report.lines });
 
@@ -614,23 +635,25 @@ export function createSetupSystem(options = {}) {
     };
   }
 
-  async function installPrerequisites({ host, approved, eigiWanted = true }) {
+  async function installPrerequisites({ host, approved, eigiWanted = true, parts = scopeParts('all') }) {
     const packageTargets = [
       { name: 'Node.js LTS', package: 'OpenJS.NodeJS.LTS', present: host.node?.installed },
       { name: 'Git', package: 'Git.Git', present: host.git?.installed }
     ].filter((target) => !target.present);
     const eigiMissing = host.eigiDesktop?.installed !== true;
-    const needsEigi = eigiMissing && eigiWanted;
+    const needsEigi = parts.eigi && eigiMissing && eigiWanted;
     const eigiDeclinedLine = `Eigi Desktop: not installed because you chose to skip it. ${EIGI_DESKTOP_TIP} Install it later with /setup install eigi --yes.`;
-    const needsChromeRemoteDesktop = host.chromeRemoteDesktop?.installed !== true;
-    const needsMobileStore = host.mobileCompanion?.androidConnected === true && host.mobileCompanion?.androidInstalled === false;
+    const needsChromeRemoteDesktop = parts.remote && host.chromeRemoteDesktop?.installed !== true;
+    const needsMobileStore = parts.remote && host.mobileCompanion?.androidConnected === true && host.mobileCompanion?.androidInstalled === false;
 
     if (packageTargets.length === 0 && !needsEigi && !needsChromeRemoteDesktop && !needsMobileStore) {
+      const present = ['Node.js, npm, Git', ...(parts.eigi && !eigiMissing ? ['Eigi Desktop'] : []), ...(parts.remote ? ['Chrome Remote Desktop'] : [])];
       return {
         state: SetupState.ALREADY_ENABLED,
-        lines: eigiMissing
-          ? ['Node.js, npm, Git and Chrome Remote Desktop are already installed.', eigiDeclinedLine]
-          : ['Node.js, npm, Git, Eigi Desktop and Chrome Remote Desktop are already installed.']
+        lines: [
+          `${present.join(', ')} ${present.length > 1 ? 'are' : 'is'} already installed.`,
+          ...(parts.eigi && eigiMissing ? [eigiDeclinedLine] : [])
+        ]
       };
     }
     if (!approved) {
@@ -666,7 +689,9 @@ export function createSetupSystem(options = {}) {
       }
     }
 
-    if (needsEigi) {
+    if (!parts.eigi) {
+      // `/setup remote`: Eigi Desktop is not part of this run.
+    } else if (needsEigi) {
       const eigi = await installEigiDesktop({
         exec,
         scriptPath: eigiScriptPath || defaultEigiInstallerScript(),
@@ -685,6 +710,10 @@ export function createSetupSystem(options = {}) {
       lines.push(`Eigi Desktop ${host.eigiDesktop.version || ''}: already installed.`.replace(/\s+:/, ':'));
     }
 
+    if (!parts.remote) {
+      // `/setup eigi`: remote access is not part of this run.
+      return { state: states.length ? aggregateState(states) : SetupState.ALREADY_ENABLED, lines, installedNow };
+    }
     if (needsChromeRemoteDesktop) {
       const remote = await installChromeRemoteDesktop({
         exec,
@@ -876,7 +905,10 @@ function label(state) {
   return state || SetupState.UNKNOWN;
 }
 
-export function buildChecks({ host, claude, codex, desktop, power, daemon = null, pairingVerified = false, providers = ['codex', 'claude'], eigiWanted = true }) {
+export function buildChecks({ host, claude, codex, desktop, power, daemon = null, pairingVerified = false, providers = ['codex', 'claude'], eigiWanted = true, scope = 'all' }) {
+  const parts = scopeParts(scope);
+  const remoteIds = new Set(['keep-awake-power', 'chrome-remote-desktop-host', 'chrome-remote-desktop-service', 'pairing']);
+  const inScope = (check) => (check.id === 'eigi-desktop' ? parts.eigi : remoteIds.has(check.id) ? parts.remote : true);
   const daemonState = daemon?.state ?? (codex?.daemon === SetupState.ENABLED ? SetupState.ENABLED : null);
   const wantsClaude = providers.includes('claude');
   const wantsCodex = providers.includes('codex');
@@ -927,7 +959,7 @@ export function buildChecks({ host, claude, codex, desktop, power, daemon = null
   return [
     ...(claudeChecks ?? all.filter(isClaude)),
     ...(codexChecks ?? all.filter(isCodex)),
-    ...all.filter((check) => !isClaude(check) && !isCodex(check))
+    ...all.filter((check) => !isClaude(check) && !isCodex(check) && inScope(check))
   ];
 }
 
@@ -945,7 +977,8 @@ function eigiCheck(host, eigiWanted) {
   return { id: 'eigi-desktop', label: 'Eigi Desktop installed', state: eigi?.state ?? SetupState.UNKNOWN };
 }
 
-export function buildReport({ host, claude, codex, daemon, desktop, power, services, verdict, loginLaunched, providers = ['codex', 'claude'], eigiWanted = true }) {
+export function buildReport({ host, claude, codex, daemon, desktop, power, services, verdict, loginLaunched, providers = ['codex', 'claude'], eigiWanted = true, scope = 'all' }) {
+  const parts = scopeParts(scope);
   const wantsClaude = providers.includes('claude');
   const wantsCodex = providers.includes('codex');
   const codexReady = codex?.auth === SetupState.ENABLED && codex?.capability === SetupState.ENABLED && (daemon?.state === SetupState.ENABLED);
@@ -959,13 +992,17 @@ export function buildReport({ host, claude, codex, daemon, desktop, power, servi
       `Keep this PC awake: ${label(desktop?.keepAwake)}`
     ] : []),
     ...(wantsClaude ? [`Claude remote control: ${claudeReady ? 'READY' : label(claude?.state)}`] : []),
-    `Eigi Desktop: ${host?.eigiDesktop?.installed ? `INSTALLED${host.eigiDesktop.version ? ` (${host.eigiDesktop.version})` : ''}` : !eigiWanted ? 'SKIPPED BY CHOICE' : label(host?.eigiDesktop?.state)}`,
-    EIGI_DESKTOP_TIP,
+    ...(parts.eigi ? [
+      `Eigi Desktop: ${host?.eigiDesktop?.installed ? `INSTALLED${host.eigiDesktop.version ? ` (${host.eigiDesktop.version})` : ''}` : !eigiWanted ? 'SKIPPED BY CHOICE' : label(host?.eigiDesktop?.state)}`,
+      EIGI_DESKTOP_TIP
+    ] : []),
+    ...(parts.remote ? [
     `Chrome Remote Desktop host: ${host?.chromeRemoteDesktop?.installed ? `INSTALLED${host.chromeRemoteDesktop.version ? ` (${host.chromeRemoteDesktop.version})` : ''}` : label(host?.chromeRemoteDesktop?.state)}`,
     `Chrome Remote Desktop service: ${host?.chromeRemoteDesktop?.service || 'UNKNOWN'}${chromeRemoteDesktopServiceState(host?.chromeRemoteDesktop) === SetupState.MANUAL_ACTION_REQUIRED ? ` (turn on remote access and set your PIN at ${CHROME_REMOTE_DESKTOP_ACCESS_URL})` : ''}`,
     `Android companion: ${host?.mobileCompanion?.androidInstalled === true ? 'INSTALLED' : host?.mobileCompanion?.storeOpened ? 'PLAY STORE OPENED; APPROVAL REQUIRED ON PHONE' : host?.mobileCompanion?.androidConnected ? 'NOT INSTALLED' : 'NO ADB-AUTHORIZED PHONE DETECTED'}`,
     'iPhone/iPad companion: use https://remotedesktop.google.com/access in the browser.',
-    `Plugged-in sleep: ${power?.state === SetupState.ENABLED || power?.state === SetupState.ALREADY_ENABLED ? 'DISABLED' : label(power?.state)}`,
+    `Plugged-in sleep: ${power?.state === SetupState.ENABLED || power?.state === SetupState.ALREADY_ENABLED ? 'DISABLED' : label(power?.state)}`
+    ] : []),
     ...(wantsCodex || wantsClaude ? [
       `Background services: ${services?.state === SetupState.ENABLED ? 'RUNNING' : label(services?.state)}`,
       `Account: ${account}`
@@ -974,7 +1011,7 @@ export function buildReport({ host, claude, codex, daemon, desktop, power, servi
   ];
 
   const closing = verdict.status === 'READY'
-    ? 'Your computer is ready for supported remote sessions.'
+    ? (parts.remote ? 'Your computer is ready for supported remote sessions.' : 'Eigi Desktop is ready. Run /setup remote to control this PC from your phone.')
     : `Overall status: ${verdict.status}`;
 
   if (verdict.status === 'PAIRING REQUIRED') {

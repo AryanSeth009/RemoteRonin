@@ -35,14 +35,36 @@ const providerPlan = Object.freeze([
   'Enable Codex Desktop "Allow connections" and "Keep this PC awake" using Windows UI Automation.'
 ]);
 
+const REMOTE_LINE = /Chrome Remote Desktop|plugged-in sleep/i;
+
 /** Only describe what this run will actually do. */
-export function planFor(providers = [], { eigi = true } = {}) {
+export function planFor(providers = [], { eigi = true, scope = 'all' } = {}) {
   const wants = new Set(providers);
   const extra = providerPlan.filter((line) => (/Claude/.test(line) ? wants.has('claude') : wants.has('codex')));
   return [
-    ...setupPlan.filter((line) => (/Eigi Desktop/.test(line) ? eigi : true)),
+    ...setupPlan.filter((line) => {
+      if (/Eigi Desktop/.test(line)) return eigi && scope !== 'remote';
+      if (REMOTE_LINE.test(line)) return scope !== 'eigi';
+      return true;
+    }),
     ...extra
   ];
+}
+
+/** The three choices `/setup` offers. Each also works directly: `/setup eigi`, `/setup remote`, `/setup all`. */
+export const setupMenu = Object.freeze([
+  { scope: 'eigi', command: '/setup eigi', title: 'Install the Eigi agent', detail: 'Claude, Codex and Chinese models like Kimi and GLM in one app' },
+  { scope: 'remote', command: '/setup remote', title: 'Set up remote connection', detail: 'Control this PC from your phone with Chrome Remote Desktop, and keep it awake' },
+  { scope: 'all', command: '/setup all', title: 'Set up everything in one command', detail: 'Both of the above' }
+]);
+
+/** Menu answer: 1, 2 or 3 (or the scope name); empty means everything. */
+export function parseMenuChoice(answer) {
+  const value = String(answer ?? '').trim().toLowerCase();
+  if (value === '1' || value === 'eigi') return 'eigi';
+  if (value === '2' || value === 'remote') return 'remote';
+  if (value === '' || value === '3' || value === 'all') return 'all';
+  return null;
 }
 
 /** Read `--providers codex|claude|both`, or the shorthand `--codex` / `--claude`. */
@@ -110,14 +132,26 @@ export function createSetupCommands({ dataDir, getDataDir, out, item, rawLine = 
     return { ok: ready, exitCode: result.exitCode, lines, result };
   }
 
-  async function confirmSetup({ eigi = null, providers = [] } = {}) {
+  async function confirmSetup({ eigi = null, providers = [], scope = null } = {}) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     const ask = (question) => new Promise((resolve) => rl.question(question, resolve));
     const picked = providers;
 
-    // Eigi Desktop is optional, so ask unless --eigi / --no-eigi already answered.
-    let installEigi = eigi;
-    if (installEigi === null) {
+    // Without `/setup eigi|remote|all`, ask what to set up first.
+    let chosen = scope;
+    while (!chosen) {
+      console.log('\nWHAT WOULD YOU LIKE TO SET UP?');
+      setupMenu.forEach((entry, index) => {
+        console.log(`  ${index + 1}. ${entry.title}`);
+        console.log(`     ${entry.detail}`);
+      });
+      chosen = parseMenuChoice(await ask('Select 1, 2 or 3 [3]: '));
+      if (!chosen) console.log('  Please type 1, 2 or 3.');
+    }
+
+    // In "everything" mode Eigi Desktop stays optional, so ask unless --eigi / --no-eigi answered.
+    let installEigi = chosen === 'eigi' ? true : chosen === 'remote' ? null : eigi;
+    if (chosen === 'all' && installEigi === null) {
       console.log('\nINSTALL EIGI DESKTOP?');
       console.log(`  ${EIGI_DESKTOP_TIP}`);
       console.log('  If it is already installed, nothing is downloaded.');
@@ -125,13 +159,13 @@ export function createSetupCommands({ dataDir, getDataDir, out, item, rawLine = 
     }
 
     console.log('\nSETUP WILL MAKE THESE CHANGES');
-    for (const line of planFor(picked, { eigi: installEigi })) console.log(`  • ${line}`);
+    for (const line of planFor(picked, { eigi: installEigi !== false, scope: chosen })) console.log(`  • ${line}`);
     if (picked.length) console.log(`  • Separate provider remote control: ${picked.join(' + ')}`);
-    console.log(`  • Eigi Desktop: ${installEigi ? 'install if missing' : 'skip'}`);
+    if (chosen === 'all') console.log(`  • Eigi Desktop: ${installEigi ? 'install if missing' : 'skip'}`);
 
     const answer = await ask('\nContinue? [y/N]: ');
     rl.close();
-    return { approved: /^(y|yes)$/i.test(String(answer || '').trim()), providers: picked, installEigi };
+    return { approved: /^(y|yes)$/i.test(String(answer || '').trim()), providers: picked, installEigi, scope: chosen };
   }
 
   async function confirmUndo(planned) {
@@ -155,7 +189,8 @@ export function createSetupCommands({ dataDir, getDataDir, out, item, rawLine = 
     if (sub === 'verify') {
       const result = await setupSystem().runVerify({
         pairingVerified: flags.has('--pairing-verified'),
-        providers: providers ?? []
+        providers: providers ?? [],
+        scope: ['eigi', 'remote'].includes(args[1]) ? args[1] : 'all'
       });
       const lines = formatVerification(result)
         .slice(1)
@@ -207,18 +242,22 @@ export function createSetupCommands({ dataDir, getDataDir, out, item, rawLine = 
     }
 
     const repairOnly = sub === 'repair';
+    // `/setup eigi`, `/setup remote` and `/setup all` pick the menu option directly.
+    let scope = ['eigi', 'remote', 'all'].includes(sub) ? sub : null;
     let granted = approved;
     if (!granted) {
       if (process.stdin.isTTY && !options.noPrompt) {
-        const confirmation = await confirmSetup({ eigi: installEigi, providers: providers ?? [] });
+        const confirmation = await confirmSetup({ eigi: installEigi, providers: providers ?? [], scope: repairOnly ? 'all' : scope });
         granted = confirmation.approved;
         providers = providers ?? confirmation.providers;
         installEigi = confirmation.installEigi;
+        scope = confirmation.scope;
       }
       if (!granted) {
         return out('SETUP APPROVAL REQUIRED', [
           item('WARN', `${repairOnly ? 'Repair' : 'Setup'} changes system state and was not approved.`),
-          item('INFO', 'Run /setup interactively, or add --yes after reviewing the scope above.')
+          item('INFO', 'Run /setup interactively to pick 1) Eigi agent, 2) remote connection or 3) everything.'),
+          item('INFO', 'Or approve directly: /setup eigi --yes, /setup remote --yes, or /setup all --yes.')
         ], false, { exitCode: EXIT_CODE.MANUAL_ACTION_REQUIRED });
       }
     }
@@ -234,7 +273,8 @@ export function createSetupCommands({ dataDir, getDataDir, out, item, rawLine = 
       // Eigi Desktop runs Claude, Codex and Chinese models itself, so separate
       // Codex/Claude setup only runs when explicitly asked for with --providers.
       providers: providers ?? [],
-      installEigi
+      installEigi,
+      scope: scope ?? 'all'
     });
     const lines = [];
     for (const stage of result.stages) {

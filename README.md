@@ -105,6 +105,29 @@ cd RemoteRonin
 
 That single command checks Windows, PowerShell, Node.js, npm, Git and winget, then, **only after you approve**, installs what is missing: Eigi Desktop, the Chrome Remote Desktop host, and any missing prerequisites. It keeps the PC awake while plugged in, helps you set up your phone, and verifies everything at the end.
 
+`/setup` starts by asking what you want:
+
+```text
+WHAT WOULD YOU LIKE TO SET UP?
+  1. Install the Eigi agent
+     Claude, Codex and Chinese models like Kimi and GLM in one app
+  2. Set up remote connection
+     Control this PC from your phone with Chrome Remote Desktop, and keep it awake
+  3. Set up everything in one command
+     Both of the above
+Select 1, 2 or 3 [3]:
+```
+
+Each option also works on its own, which is handy for scripts:
+
+| Command | What it does |
+|---|---|
+| `/setup eigi` | Installs Eigi Desktop only |
+| `/setup remote` | Chrome Remote Desktop, phone handoff and keep-awake only |
+| `/setup all` | Everything above in one go |
+
+Add `--yes` to skip the prompts, for example `.\remoteronin.ps1 setup all --yes`. Choosing everything then asks about Eigi Desktop and shows the full plan:
+
 ```text
 INSTALL EIGI DESKTOP?
   In Eigi Desktop you can use Claude, Codex and Chinese models like Kimi (Moonshot) and GLM (Z.AI) in a single agent.
@@ -326,7 +349,10 @@ Every command works interactively (`/tools`) and, unless marked otherwise, non-i
 | Command | What it does | Non-interactive |
 |---|---|---|
 | `/help` | List every supported command | `.\start.cmd help` |
-| `/setup` | One-command setup: Eigi Desktop, Chrome Remote Desktop, phone access, keep-awake | `.\start.cmd setup` |
+| `/setup` | Menu: 1) Eigi agent, 2) remote connection, 3) everything | `.\start.cmd setup` |
+| `/setup eigi` | Install the Eigi agent (Claude, Codex and Chinese models in one app) | `.\start.cmd setup eigi --yes` |
+| `/setup remote` | Chrome Remote Desktop, phone handoff and keep-awake | `.\start.cmd setup remote --yes` |
+| `/setup all` | Everything above in one command | `.\start.cmd setup all --yes` |
 | `/setup install <required\|ai\|eigi\|browser\|recommended> --yes` | Install a group with explicit approval | `.\start.cmd setup install recommended --yes` |
 | `/setup --eigi` / `--no-eigi` | Install or skip Eigi Desktop (Claude, Codex and Chinese models in one agent) without the prompt | `.\remoteronin.ps1 setup --yes --no-eigi` |
 | `/setup verify` | Read-only verification of every requirement | `.\remoteronin.ps1 setup verify` |
