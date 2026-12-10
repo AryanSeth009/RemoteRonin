@@ -476,7 +476,7 @@ If `%APPDATA%` is read-only, RemoteRonin falls back to `.remoteronin\` inside th
 
 ```powershell
 npm run build     # node --check on the runtime
-npm test          # node --test tests/*.test.js
+npm test          # node --test (finds tests/*.test.js on every OS)
 npm run check     # build + tests + doctor
 .\scripts\verify-install.ps1
 ```

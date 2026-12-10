@@ -22,7 +22,7 @@
     "start": "node src/cli/runtime.js",
     "setup": "node src/cli/runtime.js setup",
     "verify": "node src/cli/runtime.js setup verify",
-    "test": "node --test tests/*.test.js",
+    "test": "node --test",
     "check": "npm run build && npm test && node src/cli/runtime.js doctor"
   },
   "engines": {
