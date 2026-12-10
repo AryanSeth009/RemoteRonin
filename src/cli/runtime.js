@@ -100,7 +100,7 @@ async function installSelection(selection){
 }
 
 const setupCommands=createSetupCommands({getDataDir:()=>dataDir,out,item,rawLine,log,installSelection});
-const help=[['/help','Show supported commands'],['/setup','One-command setup: Eigi Desktop + Chrome Remote Desktop + phone access'],['/setup install <group> --yes','Install required/ai/eigi/browser/recommended'],['/setup verify','Read-only verification of every setup requirement'],['/setup [--eigi|--no-eigi]','Install or skip Eigi Desktop (Claude, Codex and Chinese models in one agent)'],['/setup repair --yes','Repair only failed or disabled components'],['/setup undo [--yes]','Restore sleep settings and remove apps setup installed'],['/status','Show real host status'],['/tools','Detect developer tools'],['/doctor','Run diagnostics'],['/remote [open]','Inspect/open Chrome Remote Desktop'],['/mobile [setup --yes]','Inspect phone or open the Android Play Store page'],['/projects','List registered projects'],['/project add <path> [name]','Register a project'],['/project select <name>','Select a project'],['/project remove <name>','Remove project registration'],['/changes','Show Git changes'],['/diff [--staged]','Show Git diff'],['/preview [url]','Check preview reachability'],['/screenshot [url]','Capture with optional Playwright'],['/logs','Show log location'],['/settings [url <url>]','Show/update settings'],['/clear','Clear interactive output'],['/exit','Exit']];
+const help=[['/help','Show supported commands'],['/setup','Pick: 1) Eigi agent  2) remote connection  3) everything'],['/setup eigi','Install the Eigi agent: Claude, Codex and Chinese models in one app'],['/setup remote','Set up phone control: Chrome Remote Desktop + keep-awake'],['/setup all','Set up everything above in one command'],['/setup install <group> --yes','Install required/ai/eigi/browser/recommended'],['/setup verify','Read-only verification of every setup requirement'],['/setup [--eigi|--no-eigi]','Install or skip Eigi Desktop (Claude, Codex and Chinese models in one agent)'],['/setup repair --yes','Repair only failed or disabled components'],['/setup undo [--yes]','Restore sleep settings and remove apps setup installed'],['/status','Show real host status'],['/tools','Detect developer tools'],['/doctor','Run diagnostics'],['/remote [open]','Inspect/open Chrome Remote Desktop'],['/mobile [setup --yes]','Inspect phone or open the Android Play Store page'],['/projects','List registered projects'],['/project add <path> [name]','Register a project'],['/project select <name>','Select a project'],['/project remove <name>','Remove project registration'],['/changes','Show Git changes'],['/diff [--staged]','Show Git diff'],['/preview [url]','Check preview reachability'],['/screenshot [url]','Capture with optional Playwright'],['/logs','Show log location'],['/settings [url <url>]','Show/update settings'],['/clear','Clear interactive output'],['/exit','Exit']];
 const handlers={
  help:async()=>out('COMMANDS',help.map(([a,b])=>item('INFO',a.padEnd(31)+b))),
  setup:setupCommands.setupHandler,
@@ -240,14 +240,15 @@ function artworkLines(columns,availableRows,colorEnabled){
 }
 // Shortcuts shown on the start screen so a new user knows what to type first.
 export const quickCommands=Object.freeze([
- ['/setup','Set up everything at once'],
+ ['/setup','Choose what to set up'],
+ ['/setup eigi','Install the Eigi agent'],
+ ['/setup remote','Set up phone control'],
+ ['/setup all','Everything in one command'],
  ['/setup verify','Check all, change nothing'],
  ['/setup repair --yes','Retry only failed parts'],
  ['/setup undo','Reverse what setup did'],
  ['/remote open','Turn on phone access'],
- ['/mobile','Set up your phone'],
  ['/status','PC and remote status'],
- ['/tools','Show installed tools'],
  ['/help','Every command']
 ]);
 function quickCommandLines(columns,maxLines,color){
@@ -303,7 +304,7 @@ async function setupWizard(rl){
  for(const line of planFor([],{eigi}))console.log(`${C.white}•${C.reset} ${line}`);
  const approved=(await ask(rl,`\n${C.yellow}Continue? This may download software, request Windows approval, and disable plugged-in sleep. [y/N]: ${C.reset}`)).toLowerCase();
  if(!['y','yes'].includes(approved)){console.log(`${C.muted}Setup cancelled. No system changes were made.${C.reset}`);return;}
- print(await execute(['setup',eigi?'--eigi':'--no-eigi'],{approved:true,noPrompt:true}));
+ print(await execute(['setup','all',eigi?'--eigi':'--no-eigi'],{approved:true,noPrompt:true}));
 }
 async function interactive(){await banner();const tools=await detectTools();console.log(`${C.gold}${C.bold}AVAILABLE TOOLS${C.reset}`);for(const t of tools)console.log(`${t.healthy?C.green:C.gray}${t.installed?'●':'○'} ${t.name.padEnd(18)} ${t.installed?t.version:'NOT FOUND'}${C.reset}`);console.log(`\n${C.muted}Real host detection · No simulated data · Type /help${C.reset}\n`);const rl=readline.createInterface({input:process.stdin,output:process.stdout,terminal:true,historySize:100});const prompt=()=>rl.question(`${C.green}devremote@aryan:~$ ${C.reset}`,async raw=>{if(raw.trim()==='/exit'||raw.trim()==='exit'){rl.close();return;}if(raw.trim()==='/clear'||raw.trim()==='clear'){await banner();prompt();return;}try{const result=await execute(parseInput(raw));print(result);if(result.data?.setupWizard)await setupWizard(rl);}catch(e){print(out('PARSE ERROR',[item('ERROR',e.message)],false));}prompt();});rl.on('SIGINT',()=>rl.close());rl.on('close',()=>{console.log(`\n${C.muted}DevRemote session closed.${C.reset}`);});prompt();}
 async function modernInteractive(){

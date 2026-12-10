@@ -1187,3 +1187,41 @@ test('uninstall helpers exist in both PowerShell scripts', async () => {
     assert.match(script, /Invoke-ProductUninstall/);
   }
 });
+
+/* ── /setup menu: eigi, remote, all ──────────────────────────────────────── */
+
+test('/setup eigi installs only the Eigi agent and needs no phone pairing', async () => {
+  const store = memoryStore();
+  const { system, calls } = eigiMissingSystem(store);
+  const result = await system.runSetup({ approved: true, providers: [], scope: 'eigi' });
+  assert.equal(eigiInstallCalls(calls).length, 1);
+  assert.ok(!calls.some((call) => /install-chrome-remote-desktop\.ps1 .*-Install|powercfg\.exe \/change|shell am start|^cmd\.exe/.test(call.key)), 'remote access must not be touched');
+  assert.deepEqual(result.checks.map((check) => check.id).sort(), ['eigi-desktop', 'online']);
+  assert.equal(result.status ?? result.verdict?.status, 'READY');
+  assert.equal(result.stages.find((stage) => stage.name === 'KEEP_AWAKE').skipped, true);
+});
+
+test('/setup remote sets up remote access and leaves Eigi Desktop alone', async () => {
+  const store = memoryStore();
+  const { system, calls } = eigiMissingSystem(store);
+  const result = await system.runSetup({ approved: true, providers: [], scope: 'remote', installEigi: true });
+  assert.deepEqual(eigiInstallCalls(calls), []);
+  assert.equal(store.peek().preferences, undefined, 'a remote-only run does not record an Eigi answer');
+  const ids = result.checks.map((check) => check.id);
+  assert.ok(!ids.includes('eigi-desktop'));
+  for (const id of ['chrome-remote-desktop-host', 'chrome-remote-desktop-service', 'keep-awake-power', 'pairing']) assert.ok(ids.includes(id), id);
+  assert.ok(!result.report.lines.some((line) => /^Eigi Desktop/.test(line)));
+});
+
+test('the /setup menu offers the Eigi agent, remote connection, and everything', async () => {
+  const { setupMenu, parseMenuChoice, planFor } = await import('../src/cli/setup-commands.js');
+  assert.deepEqual(setupMenu.map((entry) => entry.scope), ['eigi', 'remote', 'all']);
+  assert.match(setupMenu[0].detail, /Claude, Codex and Chinese models/);
+  assert.equal(parseMenuChoice('1'), 'eigi');
+  assert.equal(parseMenuChoice('2'), 'remote');
+  assert.equal(parseMenuChoice(''), 'all');
+  assert.equal(parseMenuChoice('9'), null);
+  assert.ok(!planFor([], { scope: 'eigi' }).some((line) => /Chrome Remote Desktop|sleep/.test(line)));
+  assert.ok(!planFor([], { scope: 'remote' }).some((line) => /Eigi Desktop/.test(line)));
+  assert.ok(planFor([], { scope: 'all' }).some((line) => /Eigi Desktop/.test(line)));
+});
