@@ -62,13 +62,13 @@ cd RemoteRonin
 .\remoteronin.ps1 setup
 ```
 
-That single command checks Windows, PowerShell and Node.js, installs missing prerequisites, Eigi Desktop and the Chrome Remote Desktop host **only after you approve it**, then runs the whole remote-control setup: Codex daemon, Codex Desktop toggles, Claude remote control, keep-awake, mobile handoff, process start-up and verification.
+That single command checks Windows, PowerShell and Node.js, installs missing prerequisites, Eigi Desktop (if you say yes) and the Chrome Remote Desktop host **only after you approve it**, then runs the whole remote-control setup: Codex daemon, Codex Desktop toggles, Claude remote control, keep-awake, mobile handoff, process start-up and verification.
 
 You approve **once**. RemoteRonin prints exactly what it is about to change, then works unattended. If you are already signed in to Codex and Claude, there is nothing else to do.
 
 ```text
 SETUP WILL MAKE THESE CHANGES
-  - Download Eigi Desktop 1.4.2 from downloads.eigi.ai, verify its Windows signature, install it silently, and confirm the application is present.
+  - Download Eigi Desktop 1.4.2 from downloads.eigi.ai, verify its Windows signature, install it silently, and confirm the application is present. In Eigi Desktop you can use both Codex and Claude models.
   - Download Google's signed Chrome Remote Desktop MSI, install it with Windows approval, and verify the host and service.
   - If one ADB-authorized Android phone is connected, open the official Play Store listing on that phone. iPhone and iPad use the official web client.
   • Install missing prerequisites through the Windows Package Manager (winget).
@@ -80,6 +80,23 @@ SETUP WILL MAKE THESE CHANGES
   • No password, MFA prompt, PIN, or pairing code is ever read, typed, or stored.
 
 Continue? [y/N]:
+```
+
+### Installing Eigi Desktop (optional)
+
+Right after the provider choice, setup asks whether to install Eigi Desktop. In Eigi Desktop you can use both Codex and Claude models.
+
+```text
+INSTALL EIGI DESKTOP?
+  In Eigi Desktop you can use both Codex and Claude models.
+  If it is already installed, nothing is downloaded.
+Install Eigi Desktop? [Y/n]:
+```
+
+Pressing Enter installs it. Answering `n` skips it: verification then reports `Eigi Desktop installed (skipped by choice)` as `DISABLED`, which never blocks the result. Your answer is saved (it is a preference, not a credential), so `/setup repair --yes` and `/setup verify` respect it later. Non-interactive runs use `--eigi` or `--no-eigi`; a bare `--yes` keeps the default and installs it. You can always install it later with `/setup install eigi --yes`.
+
+```powershell
+.emoteronin.ps1 setup --yes --no-eigi
 ```
 
 ### Choosing Codex, Claude, or both
@@ -311,6 +328,7 @@ Every command works interactively (`/tools`) and, unless marked otherwise, non-i
 | `/help` | List every supported command | `.\start.cmd help` |
 | `/setup` | One-command remote-control setup with a single approval | `.\start.cmd setup` |
 | `/setup install <required\|ai\|eigi\|browser\|recommended> --yes` | Install a group with explicit approval | `.\start.cmd setup install recommended --yes` |
+| `/setup --eigi` / `--no-eigi` | Install or skip Eigi Desktop (use Codex and Claude models in one app) without the prompt | `.\remoteronin.ps1 setup --yes --no-eigi` |
 | `/setup verify` | Read-only verification of every requirement | `.\remoteronin.ps1 setup verify` |
 | `/setup repair --yes` | Repair only failed or disabled components | `.\remoteronin.ps1 setup repair --yes` |
 | `/status` | Host, OS, Node version, tool and remote summary | `.\start.cmd status` |

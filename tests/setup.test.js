@@ -930,3 +930,80 @@ test('a selected but uninstalled provider is skipped, never blocking', () => {
   assert.equal(codexCheck.blocking, false);
   assert.equal(overallStatus(checks, { pairingVerified: true }).status, 'READY');
 });
+
+/* ── Eigi Desktop opt-in ─────────────────────────────────────────────────── */
+
+const EIGI_MISSING_ROUTE = [/^powershell\.exe .*install-eigi-desktop\.ps1 .*VerifyOnly/, { code: 0, stdout: '{"installed":false,"state":"DISABLED","reason":"Eigi Desktop is not installed."}' }];
+const EIGI_INSTALL_ROUTE = [/^powershell\.exe .*install-eigi-desktop\.ps1 .*-Install/, { code: 0, stdout: '{"installed":true,"version":"1.4.2","installerVerified":true,"signatureStatus":"Valid","state":"ENABLED","reason":null}' }];
+
+function memoryStore(initial = {}) {
+  let value = initial;
+  return { read: async () => value, write: async (next) => { value = next; }, peek: () => value };
+}
+
+function eigiMissingSystem(stateStore) {
+  const { exec, calls } = createFakeExec([
+    EIGI_MISSING_ROUTE, EIGI_INSTALL_ROUTE,
+    ...WINDOWS_ROUTES(), ...CLAUDE_ROUTES(), ...CODEX_ROUTES(), ...DESKTOP_ROUTE(), ...POWER_ROUTES()
+  ]);
+  const system = createSetupSystem({
+    exec, platform: 'win32', arch: 'x64', release: '10.0.22631', nodeVersion: 'v22.0.0',
+    internetProbe: async () => true, launch: async () => ({ pid: 777 }), isProcessAlive: () => true,
+    scriptPath: 'scripts/enable-codex-desktop-remote.ps1', sleep: async () => {}, stateStore
+  });
+  return { system, calls };
+}
+
+const eigiInstallCalls = (calls) => calls.filter((call) => /install-eigi-desktop\.ps1 .*-Install/.test(call.key));
+
+test('declining Eigi Desktop skips its install, remembers the answer, and does not block readiness', async () => {
+  const store = memoryStore();
+  const { system, calls } = eigiMissingSystem(store);
+  const result = await system.runSetup({ approved: true, installEigi: false });
+
+  assert.deepEqual(eigiInstallCalls(calls), [], 'Eigi Desktop must not be installed after the user declined it');
+  assert.equal(store.peek().preferences.eigiDesktop, 'declined');
+  const install = result.stages.find((stage) => stage.name === 'INSTALL');
+  assert.ok(install.lines.some((line) => /skip/.test(line) && /Codex and Claude models/.test(line)));
+  const check = result.checks.find((item) => item.id === 'eigi-desktop');
+  assert.equal(check.state, SetupState.DISABLED);
+  assert.equal(check.blocking, false);
+  assert.ok(result.report.lines.includes('Eigi Desktop: SKIPPED BY CHOICE'));
+
+  // A later repair reuses the saved answer instead of installing Eigi.
+  const again = eigiMissingSystem(store);
+  await again.system.runSetup({ approved: true, repairOnly: true });
+  assert.deepEqual(eigiInstallCalls(again.calls), []);
+
+  const verify = await again.system.runVerify({ pairingVerified: true });
+  assert.equal(verify.checks.find((item) => item.id === 'eigi-desktop').state, SetupState.DISABLED);
+});
+
+test('accepting Eigi Desktop installs it and tells the user it runs Codex and Claude models', async () => {
+  const store = memoryStore();
+  const { system, calls } = eigiMissingSystem(store);
+  const result = await system.runSetup({ approved: true, installEigi: true });
+
+  assert.equal(eigiInstallCalls(calls).length, 1);
+  assert.equal(store.peek().preferences.eigiDesktop, 'install');
+  const install = result.stages.find((stage) => stage.name === 'INSTALL');
+  assert.ok(install.lines.some((line) => /Eigi Desktop.*installed/.test(line) && /Codex and Claude models/.test(line)));
+  assert.equal(result.checks.find((item) => item.id === 'eigi-desktop').state, SetupState.ENABLED);
+});
+
+test('Eigi Desktop choice: flags, answers and saved preference', async () => {
+  const { eigiFromArgs, parseEigiAnswer, planFor } = await import('../src/cli/setup-commands.js');
+  const { resolveEigiChoice } = await import('../src/setup/index.js');
+  assert.equal(eigiFromArgs(['--yes']), null);
+  assert.equal(eigiFromArgs(['--yes', '--eigi']), true);
+  assert.equal(eigiFromArgs(['--no-eigi']), false);
+  assert.equal(parseEigiAnswer(''), true);
+  assert.equal(parseEigiAnswer('y'), true);
+  assert.equal(parseEigiAnswer('n'), false);
+  assert.equal(parseEigiAnswer('nope'), false);
+  assert.equal(resolveEigiChoice(null, {}), true);
+  assert.equal(resolveEigiChoice(null, { preferences: { eigiDesktop: 'declined' } }), false);
+  assert.equal(resolveEigiChoice(true, { preferences: { eigiDesktop: 'declined' } }), true);
+  assert.ok(planFor(['codex', 'claude']).some((line) => /Eigi Desktop/.test(line) && /Codex and Claude models/.test(line)));
+  assert.ok(!planFor(['codex', 'claude'], { eigi: false }).some((line) => /Eigi Desktop/.test(line)));
+});

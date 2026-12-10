@@ -26,6 +26,7 @@
 - Windows keep-awake for the plugged-in scheme only, with the previous value recorded for rollback and policy denial reported as `BLOCKED_BY_POLICY`.
 - Bounded-retry process supervision with exponential backoff, identity checks before signalling, and graceful shutdown.
 - Structured NDJSON setup logs with whitelisted fields and credential redaction; read-only verification writes nothing.
+- Optional Eigi Desktop install: `/setup` asks before installing it and explains that Eigi Desktop runs both Codex and Claude models; `--eigi` / `--no-eigi` answer non-interactively, and the saved answer is honoured by verify and repair.
 - Truthful reporting: `UNKNOWN` blocks `READY`, and mobile pairing cannot be claimed from the host.
 
 ## Requires real-device validation

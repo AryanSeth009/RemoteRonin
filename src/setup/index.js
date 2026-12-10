@@ -31,7 +31,7 @@ export {
   ALLOWED_CODEX_FEATURES
 } from './codex.js';
 export { configureCodexDesktop, classifyDesktopResult, defaultScriptPath, describeDesktopFailure, findDesktopLog } from './codex-desktop.js';
-export { inspectEigiDesktop, installEigiDesktop, classifyEigiResult, defaultEigiInstallerScript, EIGI_DESKTOP_URL } from './eigi.js';
+export { inspectEigiDesktop, installEigiDesktop, classifyEigiResult, defaultEigiInstallerScript, EIGI_DESKTOP_URL, EIGI_DESKTOP_TIP } from './eigi.js';
 export { inspectChromeRemoteDesktop, installChromeRemoteDesktop, classifyChromeRemoteDesktopResult, defaultChromeRemoteDesktopScript, CHROME_REMOTE_DESKTOP_MSI_URL } from './chrome-remote-desktop.js';
 export { prepareMobileCompanion, ANDROID_CRD_PACKAGE, ANDROID_CRD_STORE_URL, IOS_CRD_WEB_URL } from './mobile.js';
 export { configureKeepAwake, restoreKeepAwake, readAcStandbySeconds, parsePowerIndex } from './power.js';
@@ -42,6 +42,7 @@ export {
   buildChecks,
   buildReport,
   overallStatus,
+  resolveEigiChoice,
   formatVerification,
   formatReport,
   checkLabel
