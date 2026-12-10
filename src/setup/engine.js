@@ -16,10 +16,10 @@ import { detectHost, probeInternet, summariseHost } from './preflight.js';
 import { inspectClaude } from './claude.js';
 import { inspectCodex, startCodexDaemon } from './codex.js';
 import { configureCodexDesktop, defaultScriptPath as defaultDesktopScript } from './codex-desktop.js';
-import { inspectEigiDesktop, installEigiDesktop, defaultEigiInstallerScript, EIGI_DESKTOP_TIP } from './eigi.js';
-import { inspectChromeRemoteDesktop, installChromeRemoteDesktop, defaultChromeRemoteDesktopScript, openChromeRemoteDesktopAccess, chromeRemoteDesktopServiceState, CHROME_REMOTE_DESKTOP_ACCESS_URL } from './chrome-remote-desktop.js';
+import { inspectEigiDesktop, installEigiDesktop, uninstallEigiDesktop, defaultEigiInstallerScript, EIGI_DESKTOP_TIP } from './eigi.js';
+import { inspectChromeRemoteDesktop, installChromeRemoteDesktop, uninstallChromeRemoteDesktop, defaultChromeRemoteDesktopScript, openChromeRemoteDesktopAccess, chromeRemoteDesktopServiceState, CHROME_REMOTE_DESKTOP_ACCESS_URL } from './chrome-remote-desktop.js';
 import { prepareMobileCompanion } from './mobile.js';
-import { configureKeepAwake, readAcStandbySeconds } from './power.js';
+import { configureKeepAwake, restoreKeepAwake, readAcStandbySeconds } from './power.js';
 import { launchDetached } from './supervisor.js';
 import { sleepDefault } from './util.js';
 
@@ -384,6 +384,14 @@ export function createSetupSystem(options = {}) {
       };
     }
     stages.push({ name: 'INSTALL', state: install.state, lines: install.lines });
+    // Remember what this run installed, so `/setup undo` removes only that.
+    if (stateStore && install.installedNow && Object.keys(install.installedNow).length) {
+      const existing = await stateStore.read().catch(() => ({}));
+      await stateStore.write({
+        ...existing,
+        installedBySetup: { ...(existing.installedBySetup || {}), ...install.installedNow }
+      }).catch(() => {});
+    }
     await record({ stage: 'INSTALL', component: 'prerequisites', status: install.state, durationMs: Date.now() - installStart });
 
     // ── AUTH CHECK ───────────────────────────────────────────────────────────
@@ -636,6 +644,7 @@ export function createSetupSystem(options = {}) {
 
     const lines = [];
     const states = [];
+    const installedNow = {};
     if (packageTargets.length > 0) {
       if (!host.winget?.installed) {
         lines.push('Windows Package Manager is unavailable, so Node.js or Git cannot be installed automatically.');
@@ -664,6 +673,7 @@ export function createSetupSystem(options = {}) {
         approved
       }).catch(() => ({ installed: false, state: SetupState.FAILED, reason: 'Eigi Desktop installer failed.' }));
       host.eigiDesktop = eigi;
+      if (eigi.installed) installedNow.eigiDesktop = now().toISOString();
       states.push(eigi.state);
       lines.push(eigi.installed
         ? `Eigi Desktop ${eigi.version || ''}: installed and independently detected. ${EIGI_DESKTOP_TIP}`.replace(/\s+:/, ':')
@@ -682,6 +692,7 @@ export function createSetupSystem(options = {}) {
         approved
       }).catch(() => ({ installed: false, state: SetupState.FAILED, reason: 'Chrome Remote Desktop installer failed.' }));
       host.chromeRemoteDesktop = remote;
+      if (remote.installed) installedNow.chromeRemoteDesktop = now().toISOString();
       states.push(remote.state);
       lines.push(remote.installed
         ? `Chrome Remote Desktop${remote.version ? ` ${remote.version}` : ''}: installed and independently detected.`
@@ -701,7 +712,56 @@ export function createSetupSystem(options = {}) {
       lines.push(`Mobile companion: ${host.mobileCompanion.reason || 'Use the official Android store page or iOS web access.'}`);
     }
 
-    return { state: aggregateState(states), lines };
+    return { state: aggregateState(states), lines, installedNow };
+  }
+
+  /**
+   * `/setup undo`: put back the plugged-in sleep value and remove the apps that
+   * setup itself installed. Node.js and Git are left alone: RemoteRonin needs
+   * Node.js to run, and other projects may depend on both.
+   */
+  async function runUndo({ approved = false, keepEigi = false, keepRemoteDesktop = false } = {}) {
+    const persisted = stateStore ? await stateStore.read().catch(() => ({})) : {};
+    const installed = persisted.installedBySetup || {};
+    const previousSeconds = persisted.keepAwake?.previousSeconds;
+    const steps = [];
+
+    const planned = [
+      Number.isInteger(previousSeconds) ? `Restore plugged-in sleep to ${previousSeconds} seconds.` : null,
+      installed.eigiDesktop && !keepEigi ? 'Uninstall Eigi Desktop (installed by setup).' : null,
+      installed.chromeRemoteDesktop && !keepRemoteDesktop ? 'Uninstall Chrome Remote Desktop (installed by setup). Windows will ask for approval.' : null
+    ].filter(Boolean);
+
+    if (!planned.length) {
+      return { state: SetupState.ALREADY_ENABLED, planned, steps: [{ name: 'Nothing to undo', state: SetupState.ALREADY_ENABLED, detail: 'Setup has not changed sleep settings or installed any app on this PC.' }], exitCode: EXIT_CODE.READY };
+    }
+    if (!approved) {
+      return { state: SetupState.MANUAL_ACTION_REQUIRED, planned, steps: [], exitCode: EXIT_CODE.MANUAL_ACTION_REQUIRED };
+    }
+
+    const next = { ...persisted, installedBySetup: { ...installed } };
+
+    if (Number.isInteger(previousSeconds)) {
+      const restored = await restoreKeepAwake({ exec, seconds: previousSeconds }).catch(() => ({ state: SetupState.FAILED, detail: 'powercfg could not be run.' }));
+      steps.push({ name: 'Plugged-in sleep', state: restored.state, detail: restored.detail });
+      if (restored.state === SetupState.ENABLED) delete next.keepAwake;
+    }
+    if (installed.eigiDesktop && !keepEigi) {
+      const removed = await uninstallEigiDesktop({ exec, scriptPath: eigiScriptPath || defaultEigiInstallerScript(), approved: true })
+        .catch(() => ({ removed: false, state: SetupState.FAILED, reason: 'The Eigi Desktop helper failed.' }));
+      steps.push({ name: 'Eigi Desktop', state: removed.state, detail: removed.removed ? 'Uninstalled.' : removed.reason });
+      if (removed.removed || removed.state === SetupState.ALREADY_ENABLED) delete next.installedBySetup.eigiDesktop;
+    }
+    if (installed.chromeRemoteDesktop && !keepRemoteDesktop) {
+      const removed = await uninstallChromeRemoteDesktop({ exec, scriptPath: chromeRemoteDesktopScriptPath || defaultChromeRemoteDesktopScript(), approved: true })
+        .catch(() => ({ removed: false, state: SetupState.FAILED, reason: 'The Chrome Remote Desktop helper failed.' }));
+      steps.push({ name: 'Chrome Remote Desktop', state: removed.state, detail: removed.removed ? 'Uninstalled.' : removed.reason });
+      if (removed.removed || removed.state === SetupState.ALREADY_ENABLED) delete next.installedBySetup.chromeRemoteDesktop;
+    }
+    if (stateStore) await stateStore.write(next).catch(() => {});
+
+    const state = aggregateState(steps.map((step) => step.state));
+    return { state, planned, steps, exitCode: exitCodeForState(state) };
   }
 
   async function startServices({ claude, codex, daemon: initialDaemon, desktop = null, approved, claudeCommand = 'claude', codexCommand = 'codex' }) {
@@ -797,7 +857,7 @@ export function createSetupSystem(options = {}) {
     return runSetup({ ...options, mode: 'repair', repairOnly: true });
   }
 
-  return { runSetup, runVerify, runRepair, preflight, options };
+  return { runSetup, runVerify, runRepair, runUndo, preflight, options };
 }
 
 function exitCodeToState(exitCode) {

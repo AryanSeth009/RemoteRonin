@@ -23,10 +23,10 @@ function quoteForCmd(value) {
   return /[\s"]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-function buildInvocation(command, args) {
+function buildInvocation(command, args, platform = process.platform) {
   const lower = String(command || '').toLowerCase();
-  const isBatch = process.platform === 'win32' && lower.endsWith('.cmd');
-  const isScript = process.platform === 'win32' && lower.endsWith('.ps1');
+  const isBatch = platform === 'win32' && lower.endsWith('.cmd');
+  const isScript = platform === 'win32' && lower.endsWith('.ps1');
   // Only a real `.ps1` path is executed through `powershell -File`. Wrapping an
   // actual `powershell.exe` invocation would make it parse its own name as a script.
   if (isBatch) {
@@ -52,10 +52,10 @@ function buildInvocation(command, args) {
  * Resolves — never rejects — with `{ command, args, code, stdout, stderr }`.
  * `code` 124 means timeout, 127 means the executable could not be started.
  */
-export function createExec({ spawnImpl = spawn, defaultTimeout = 15000, env = process.env } = {}) {
+export function createExec({ spawnImpl = spawn, defaultTimeout = 15000, env = process.env, platform = process.platform } = {}) {
   return function exec(command, args = [], options = {}) {
     const { timeout = defaultTimeout, cwd, extraEnv } = options;
-    const { file, argv, verbatim = false } = buildInvocation(command, args);
+    const { file, argv, verbatim = false } = buildInvocation(command, args, platform);
 
     return new Promise((resolve) => {
       let stdout = '';

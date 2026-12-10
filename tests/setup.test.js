@@ -795,6 +795,9 @@ test('a real powershell.exe invocation is not rewritten as -File', async () => {
   const { EventEmitter } = await import('node:events');
   const seen = [];
   const exec = createExec({
+    // These tests describe Windows command-line handling, so they pin the
+    // platform instead of depending on the machine running them.
+    platform: 'win32',
     spawnImpl: (file, argv) => {
       seen.push({ file, argv });
       const child = new EventEmitter();
@@ -821,6 +824,7 @@ test('a .cmd path containing spaces survives cmd.exe quoting', async () => {
   const { EventEmitter } = await import('node:events');
   const seen = [];
   const exec = createExec({
+    platform: 'win32',
     spawnImpl: (file, argv, options) => {
       seen.push({ file, argv, options });
       const child = new EventEmitter();
@@ -1117,4 +1121,69 @@ test('the CLI defaults to the Eigi-first plan and only adds provider steps on re
   assert.ok(!setupPlan.some((line) => /Claude CLI|Codex daemon|Codex Desktop/.test(line)));
   assert.ok(planFor([]).some((line) => /Claude, Codex and Chinese models/.test(line)));
   assert.ok(planFor(['codex']).some((line) => /Codex daemon/.test(line)));
+});
+
+/* ── /setup undo ─────────────────────────────────────────────────────────── */
+
+function undoSystem(state, routes = []) {
+  const store = memoryStore(state);
+  const { exec, calls } = createFakeExec([
+    ...routes,
+    [/install-eigi-desktop\.ps1 -Uninstall/, { code: 0, stdout: '{"removed":true,"state":"ENABLED","reason":null}' }],
+    [/install-chrome-remote-desktop\.ps1 -Uninstall/, { code: 0, stdout: '{"removed":true,"state":"ENABLED","reason":null}' }],
+    [/^powercfg\.exe \/change/, { code: 0 }],
+    [/^powercfg\.exe \/query/, { code: 0, stdout: '    Current AC Power Setting Index: 0x00000708' }]
+  ]);
+  const system = createSetupSystem({ exec, platform: 'win32', stateStore: store });
+  return { system, calls, store };
+}
+
+test('/setup undo changes nothing without approval and lists what it would do', async () => {
+  const { system, calls } = undoSystem({ keepAwake: { previousSeconds: 1800 }, installedBySetup: { eigiDesktop: 'x', chromeRemoteDesktop: 'y' } });
+  const result = await system.runUndo({ approved: false });
+  assert.equal(result.exitCode, EXIT_CODE.MANUAL_ACTION_REQUIRED);
+  assert.equal(result.planned.length, 3);
+  assert.deepEqual(calls.map((call) => call.key), []);
+});
+
+test('/setup undo restores sleep and removes only the apps setup installed', async () => {
+  const { system, calls, store } = undoSystem({ keepAwake: { previousSeconds: 1800 }, installedBySetup: { chromeRemoteDesktop: 'y' } });
+  const result = await system.runUndo({ approved: true });
+  assert.ok(calls.some((call) => call.key === 'powercfg.exe /change standby-timeout-ac 1800'));
+  assert.ok(calls.some((call) => /install-chrome-remote-desktop\.ps1 -Uninstall/.test(call.key)));
+  assert.ok(!calls.some((call) => /install-eigi-desktop\.ps1 -Uninstall/.test(call.key)), 'Eigi was not installed by setup, so it stays');
+  assert.ok(!calls.some((call) => /winget|OpenJS|Git\.Git/.test(call.key)), 'Node.js and Git are never removed');
+  assert.equal(result.exitCode, EXIT_CODE.READY);
+  assert.deepEqual(store.peek().installedBySetup, {});
+  assert.equal(store.peek().keepAwake, undefined);
+});
+
+test('/setup undo honours --keep flags and reports nothing to undo', async () => {
+  const kept = undoSystem({ installedBySetup: { eigiDesktop: 'x' } });
+  const none = await kept.system.runUndo({ approved: true, keepEigi: true });
+  assert.equal(none.exitCode, EXIT_CODE.READY);
+  assert.deepEqual(kept.calls, []);
+
+  const declined = undoSystem({ installedBySetup: { chromeRemoteDesktop: 'y' } }, [
+    [/install-chrome-remote-desktop\.ps1 -Uninstall/, { code: 2, stdout: '{"removed":false,"state":"MANUAL_ACTION_REQUIRED","reason":"Windows administrator approval (UAC) was declined."}' }]
+  ]);
+  const result = await declined.system.runUndo({ approved: true });
+  assert.equal(result.state, SetupState.MANUAL_ACTION_REQUIRED);
+  assert.equal(declined.store.peek().installedBySetup.chromeRemoteDesktop, 'y', 'a declined removal is remembered for next time');
+});
+
+test('setup records the apps it installs so undo can find them', async () => {
+  const store = memoryStore();
+  const { system } = eigiMissingSystem(store);
+  await system.runSetup({ approved: true, installEigi: true });
+  assert.ok(store.peek().installedBySetup.eigiDesktop);
+  assert.equal(store.peek().installedBySetup.chromeRemoteDesktop, undefined, 'an already-installed host is not claimed');
+});
+
+test('uninstall helpers exist in both PowerShell scripts', async () => {
+  for (const name of ['install-eigi-desktop.ps1', 'install-chrome-remote-desktop.ps1']) {
+    const script = await fs.readFile(new URL(`../scripts/${name}`, import.meta.url), 'utf8');
+    assert.match(script, /\[switch\]\$Uninstall/);
+    assert.match(script, /Invoke-ProductUninstall/);
+  }
 });

@@ -6,16 +6,41 @@
 
 **One agent for Claude, Codex and Chinese models. Full control of your PC from your phone. One command to set it up.**
 
+[![CI](https://github.com/AryanSeth009/RemoteRonin/actions/workflows/ci.yml/badge.svg)](https://github.com/AryanSeth009/RemoteRonin/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/AryanSeth009/RemoteRonin)
+[![Agent](https://img.shields.io/badge/agent-Eigi%20Desktop-E11D48?style=flat-square)](#-why-remoteronin)
+[![Models](https://img.shields.io/badge/models-Claude%20%C2%B7%20Codex%20%C2%B7%20Kimi%20%C2%B7%20GLM-7C3AED?style=flat-square)](#-why-remoteronin)
+[![Phone control](https://img.shields.io/badge/phone-Android%20%C2%B7%20iPhone%20%C2%B7%20iPad-16A34A?style=flat-square)](#4-connect-from-your-phone)
 [![Node](https://img.shields.io/badge/node-%E2%89%A5%2020-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org)
 [![Core dependencies](https://img.shields.io/badge/core%20dependencies-0-FFCA28?style=flat-square)](#-how-it-works)
 [![License](https://img.shields.io/badge/license-MIT-235A97?style=flat-square)](LICENSE)
 
-[Quick start](#-quick-start) · [Screenshots](#-screenshots) · [Commands](#-command-reference) · [How it works](#-how-it-works) · [Troubleshooting](#-troubleshooting)
+[Why](#-why-remoteronin) · [Quick start](#-quick-start) · [Screenshots](#-screenshots) · [Commands](#-command-reference) · [How it works](#-how-it-works) · [Troubleshooting](#-troubleshooting)
+
+<!--
+  DEMO GIF: record phone → Chrome Remote Desktop → Eigi Desktop, save it as
+  assets/images/demo.gif, then replace this comment with:
+  <img src="assets/images/demo.gif" alt="Controlling Eigi Desktop on a Windows PC from a phone" width="100%" />
+-->
+
+**Install in one line (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/AryanSeth009/RemoteRonin/main/install.ps1 | iex
+```
 
 </div>
 
 ---
+
+## 💡 Why RemoteRonin
+
+AI coding agents are most useful when they can keep working while you are away from your desk. Today that usually means juggling separate CLIs, separate logins, a remote-desktop tool, and a PC that falls asleep the moment you leave. RemoteRonin removes all of that:
+
+- **One agent instead of many.** Eigi Desktop runs Claude, Codex and Chinese models such as Kimi (Moonshot) and GLM (Z.AI) in a single agent, alongside providers like Gemini, xAI (Grok), OpenAI, OpenRouter, Fireworks and Ollama Cloud. You pick the model per task instead of switching tools.
+- **Your phone becomes the controller.** Chrome Remote Desktop gives you the whole Windows desktop on Android, iPhone or iPad, not a cut-down chat view.
+- **One command, honest results.** `/setup` installs and checks everything, and tells you plainly what is done and what still needs you.
+- **Safe by default.** Nothing is installed or changed without your approval, every step can be undone with `/setup undo`, and no password, PIN or token is ever read.
 
 ## What is RemoteRonin?
 
@@ -23,7 +48,7 @@ RemoteRonin turns a Windows PC into an AI workstation you can drive from anywher
 
 | | |
 |---|---|
-| 🤖 **One agent, every model** | Installs **Eigi Desktop**, where you can use **Claude, Codex and Chinese models in a single agent**. No separate Claude Code or Codex CLI setup. |
+| 🤖 **One agent, every model** | Installs **Eigi Desktop**, where you can use **Claude, Codex and Chinese models like Kimi and GLM in a single agent**. No separate Claude Code or Codex CLI setup. |
 | 📱 **Your phone is the remote** | Installs Google's official **Chrome Remote Desktop** host and points your Android phone, iPhone or iPad at it. |
 | 🖥️ **Full PC control** | From the phone you see and control the whole desktop: Eigi, your editor, your browser, everything. |
 | 🔋 **Always reachable** | Turns off sleep while the PC is plugged in, so it is there when you connect. |
@@ -57,7 +82,15 @@ The core is a single Node.js runtime that imports **nothing outside the standard
 
 Missing something? `/setup` installs Node.js and Git through `winget` after you approve, or install [Node.js LTS](https://nodejs.org) and [Git for Windows](https://git-scm.com/download/win) yourself and reopen the terminal.
 
-### 2. Clone the repository
+### 2. Install it
+
+The quickest way is the one-line installer. It downloads RemoteRonin into `%LOCALAPPDATA%\Programs\RemoteRonin` (no Git needed) and starts setup, which still asks before changing anything:
+
+```powershell
+irm https://raw.githubusercontent.com/AryanSeth009/RemoteRonin/main/install.ps1 | iex
+```
+
+Set `$env:REMOTERONIN_NO_SETUP = '1'` first to install the files only. Prefer Git? Clone it instead:
 
 ```powershell
 git clone https://github.com/AryanSeth009/RemoteRonin.git
@@ -74,13 +107,13 @@ That single command checks Windows, PowerShell, Node.js, npm, Git and winget, th
 
 ```text
 INSTALL EIGI DESKTOP?
-  In Eigi Desktop you can use Claude, Codex and Chinese models in a single agent.
+  In Eigi Desktop you can use Claude, Codex and Chinese models like Kimi (Moonshot) and GLM (Z.AI) in a single agent.
   If it is already installed, nothing is downloaded.
 Install Eigi Desktop? [Y/n]:
 
 SETUP WILL MAKE THESE CHANGES
   • Check Windows, PowerShell, Node.js, npm, Git and winget, and install missing prerequisites through the Windows Package Manager (winget).
-  • Download Eigi Desktop 1.4.2 from downloads.eigi.ai, verify its Windows signature, install it silently, and confirm the application is present. In Eigi Desktop you can use Claude, Codex and Chinese models in a single agent.
+  • Download Eigi Desktop 1.4.2 from downloads.eigi.ai, verify its Windows signature, install it silently, and confirm the application is present. In Eigi Desktop you can use Claude, Codex and Chinese models like Kimi (Moonshot) and GLM (Z.AI) in a single agent.
   • Download Google's signed Chrome Remote Desktop Windows MSI, install it with Windows approval, verify the host and its service, and open Google's page to turn on remote access.
   • If one ADB-authorized Android phone is connected, open its official Chrome Remote Desktop Play Store page; iPhone and iPad use official web access.
   • Disable plugged-in sleep so this PC stays reachable, recording the previous value for rollback.
@@ -251,14 +284,20 @@ Repair only the components that are failed, missing or disabled:
 | `5` | UNSUPPORTED |
 | `6` | UNKNOWN |
 
-### Rollback
+### Undo
+
+`/setup undo` reverses what setup did, after you approve the list it prints:
 
 ```powershell
-# Re-enable plugged-in sleep (previous value recorded in %APPDATA%\RemoteRonin\setup-state.json)
-powercfg /change standby-timeout-ac 30
+.\remoteronin.ps1 setup undo
+.\remoteronin.ps1 setup undo --yes --keep-eigi
 ```
 
-Uninstall Eigi Desktop or Chrome Remote Desktop from **Settings → Apps** like any other app. The previous plugged-in standby value is stored in `%APPDATA%\RemoteRonin\setup-state.json` under `keepAwake.previousSeconds`.
+- Restores the plugged-in sleep value setup recorded.
+- Uninstalls Eigi Desktop and Chrome Remote Desktop, **only if setup installed them**. Apps you already had are left alone. Use `--keep-eigi` or `--keep-remote-desktop` to keep one.
+- Keeps Node.js and Git: RemoteRonin needs Node.js to run, and other projects may use both.
+
+Chrome Remote Desktop removal asks for Windows approval (UAC). If you decline, nothing is lost: undo remembers it and you can run it again. What setup changed is recorded in `%APPDATA%\RemoteRonin\setup-state.json`.
 
 ---
 
@@ -292,6 +331,7 @@ Every command works interactively (`/tools`) and, unless marked otherwise, non-i
 | `/setup --eigi` / `--no-eigi` | Install or skip Eigi Desktop (Claude, Codex and Chinese models in one agent) without the prompt | `.\remoteronin.ps1 setup --yes --no-eigi` |
 | `/setup verify` | Read-only verification of every requirement | `.\remoteronin.ps1 setup verify` |
 | `/setup repair --yes` | Repair only failed or disabled components | `.\remoteronin.ps1 setup repair --yes` |
+| `/setup undo [--yes]` | Restore sleep settings and remove the apps setup installed | `.\remoteronin.ps1 setup undo --yes` |
 | `/status` | Host, OS, Node version, tool and remote summary | `.\start.cmd status` |
 | `/tools` | Detect developer tools and versions | `.\start.cmd tools` |
 | `/doctor` | Run diagnostics and report failures | `.\start.cmd doctor` |
@@ -336,7 +376,8 @@ flowchart LR
 
 ```text
 RemoteRonin/
-├─ remoteronin.ps1             # One-command bootstrap (setup / verify / repair)
+├─ install.ps1                 # One-line installer (irm … | iex)
+├─ remoteronin.ps1             # One-command bootstrap (setup / verify / repair / undo)
 ├─ src/cli/runtime.js          # CLI: command registry, artwork, storage
 ├─ src/cli/setup-commands.js   # /setup family → shared engine
 ├─ src/setup/                  # Setup engine
@@ -435,14 +476,14 @@ If `%APPDATA%` is read-only, RemoteRonin falls back to `.remoteronin\` inside th
 
 ```powershell
 npm run build     # node --check on the runtime
-npm test          # node --test tests/*.test.js
+npm test          # node --test (finds tests/*.test.js on every OS)
 npm run check     # build + tests + doctor
 .\scripts\verify-install.ps1
 ```
 
 The test suite covers command parsing, installer approval gating, the startup layout, and the whole setup engine. For the engine it asserts, among other things: no mutation without approval, idempotency, missing-UI → `UNKNOWN`, both desktop toggles re-read after switching, no coordinates or keystrokes in the UI automation, unsupported Claude versions, removed Codex features never enabled, `LOGIN_REQUIRED` never reporting success, policy restrictions producing `BLOCKED_BY_POLICY`, redaction of secrets in logs, read-only verification, provider isolation, bounded restarts, and the exit-code contract.
 
-PowerShell syntax for every `.ps1` file is validated separately:
+GitHub Actions runs the tests on Windows and Ubuntu with Node 20 and 22 on every push and pull request ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)), and parses every `.ps1` file on Windows. To run the same PowerShell syntax check locally:
 
 ```powershell
 Get-ChildItem -Recurse -Filter *.ps1 | ForEach-Object {

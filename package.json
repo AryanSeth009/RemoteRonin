@@ -11,6 +11,7 @@
     "config",
     "scripts",
     "remoteronin.ps1",
+    "install.ps1",
     "setup.ps1",
     "start.cmd",
     "README.md"
@@ -21,7 +22,7 @@
     "start": "node src/cli/runtime.js",
     "setup": "node src/cli/runtime.js setup",
     "verify": "node src/cli/runtime.js setup verify",
-    "test": "node --test tests/*.test.js",
+    "test": "node --test",
     "check": "npm run build && npm test && node src/cli/runtime.js doctor"
   },
   "engines": {

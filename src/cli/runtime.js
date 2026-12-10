@@ -100,7 +100,7 @@ async function installSelection(selection){
 }
 
 const setupCommands=createSetupCommands({getDataDir:()=>dataDir,out,item,rawLine,log,installSelection});
-const help=[['/help','Show supported commands'],['/setup','One-command setup: Eigi Desktop + Chrome Remote Desktop + phone access'],['/setup install <group> --yes','Install required/ai/eigi/browser/recommended'],['/setup verify','Read-only verification of every setup requirement'],['/setup [--eigi|--no-eigi]','Install or skip Eigi Desktop (Claude, Codex and Chinese models in one agent)'],['/setup repair --yes','Repair only failed or disabled components'],['/status','Show real host status'],['/tools','Detect developer tools'],['/doctor','Run diagnostics'],['/remote [open]','Inspect/open Chrome Remote Desktop'],['/mobile [setup --yes]','Inspect phone or open the Android Play Store page'],['/projects','List registered projects'],['/project add <path> [name]','Register a project'],['/project select <name>','Select a project'],['/project remove <name>','Remove project registration'],['/changes','Show Git changes'],['/diff [--staged]','Show Git diff'],['/preview [url]','Check preview reachability'],['/screenshot [url]','Capture with optional Playwright'],['/logs','Show log location'],['/settings [url <url>]','Show/update settings'],['/clear','Clear interactive output'],['/exit','Exit']];
+const help=[['/help','Show supported commands'],['/setup','One-command setup: Eigi Desktop + Chrome Remote Desktop + phone access'],['/setup install <group> --yes','Install required/ai/eigi/browser/recommended'],['/setup verify','Read-only verification of every setup requirement'],['/setup [--eigi|--no-eigi]','Install or skip Eigi Desktop (Claude, Codex and Chinese models in one agent)'],['/setup repair --yes','Repair only failed or disabled components'],['/setup undo [--yes]','Restore sleep settings and remove apps setup installed'],['/status','Show real host status'],['/tools','Detect developer tools'],['/doctor','Run diagnostics'],['/remote [open]','Inspect/open Chrome Remote Desktop'],['/mobile [setup --yes]','Inspect phone or open the Android Play Store page'],['/projects','List registered projects'],['/project add <path> [name]','Register a project'],['/project select <name>','Select a project'],['/project remove <name>','Remove project registration'],['/changes','Show Git changes'],['/diff [--staged]','Show Git diff'],['/preview [url]','Check preview reachability'],['/screenshot [url]','Capture with optional Playwright'],['/logs','Show log location'],['/settings [url <url>]','Show/update settings'],['/clear','Clear interactive output'],['/exit','Exit']];
 const handlers={
  help:async()=>out('COMMANDS',help.map(([a,b])=>item('INFO',a.padEnd(31)+b))),
  setup:setupCommands.setupHandler,
@@ -243,6 +243,7 @@ export const quickCommands=Object.freeze([
  ['/setup','Set up everything at once'],
  ['/setup verify','Check all, change nothing'],
  ['/setup repair --yes','Retry only failed parts'],
+ ['/setup undo','Reverse what setup did'],
  ['/remote open','Turn on phone access'],
  ['/mobile','Set up your phone'],
  ['/status','PC and remote status'],
