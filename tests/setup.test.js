@@ -575,7 +575,7 @@ test('an unknown component prevents READY', () => {
 
 test('pairing that cannot be proven prevents READY', () => {
   const checks = buildChecks({
-    host: { internet: true, eigiDesktop: { installed: true, state: SetupState.ENABLED }, chromeRemoteDesktop: { installed: true, state: SetupState.ENABLED } },
+    host: { internet: true, eigiDesktop: { installed: true, state: SetupState.ENABLED }, chromeRemoteDesktop: { installed: true, state: SetupState.ENABLED, service: 'RUNNING' } },
     claude: { installed: true, supportedVersion: true, auth: SetupState.ENABLED, capability: SetupState.ENABLED, preference: { state: SetupState.ENABLED }, session: SetupState.ENABLED },
     codex: { installed: true, auth: SetupState.ENABLED, capability: SetupState.ENABLED, daemonAutoStart: SetupState.ENABLED },
     desktop: { appFound: true, allowConnections: SetupState.ENABLED, keepAwake: SetupState.ENABLED },
@@ -914,7 +914,7 @@ test('selecting Claude only skips the Codex desktop settings and daemon', async 
 
 test('a selected but uninstalled provider is skipped, never blocking', () => {
   const checks = buildChecks({
-    host: { internet: true, eigiDesktop: { installed: true, state: SetupState.ENABLED }, chromeRemoteDesktop: { installed: true, state: SetupState.ENABLED } },
+    host: { internet: true, eigiDesktop: { installed: true, state: SetupState.ENABLED }, chromeRemoteDesktop: { installed: true, state: SetupState.ENABLED, service: 'RUNNING' } },
     claude: { installed: false },
     codex: { installed: false },
     desktop: { appFound: false },
@@ -929,4 +929,192 @@ test('a selected but uninstalled provider is skipped, never blocking', () => {
   assert.equal(claudeCheck.blocking, false);
   assert.equal(codexCheck.blocking, false);
   assert.equal(overallStatus(checks, { pairingVerified: true }).status, 'READY');
+});
+
+/* ── Eigi Desktop opt-in ─────────────────────────────────────────────────── */
+
+const EIGI_MISSING_ROUTE = [/^powershell\.exe .*install-eigi-desktop\.ps1 .*VerifyOnly/, { code: 0, stdout: '{"installed":false,"state":"DISABLED","reason":"Eigi Desktop is not installed."}' }];
+const EIGI_INSTALL_ROUTE = [/^powershell\.exe .*install-eigi-desktop\.ps1 .*-Install/, { code: 0, stdout: '{"installed":true,"version":"1.4.2","installerVerified":true,"signatureStatus":"Valid","state":"ENABLED","reason":null}' }];
+
+function memoryStore(initial = {}) {
+  let value = initial;
+  return { read: async () => value, write: async (next) => { value = next; }, peek: () => value };
+}
+
+function eigiMissingSystem(stateStore) {
+  const { exec, calls } = createFakeExec([
+    EIGI_MISSING_ROUTE, EIGI_INSTALL_ROUTE,
+    ...WINDOWS_ROUTES(), ...CLAUDE_ROUTES(), ...CODEX_ROUTES(), ...DESKTOP_ROUTE(), ...POWER_ROUTES()
+  ]);
+  const system = createSetupSystem({
+    exec, platform: 'win32', arch: 'x64', release: '10.0.22631', nodeVersion: 'v22.0.0',
+    internetProbe: async () => true, launch: async () => ({ pid: 777 }), isProcessAlive: () => true,
+    scriptPath: 'scripts/enable-codex-desktop-remote.ps1', sleep: async () => {}, stateStore
+  });
+  return { system, calls };
+}
+
+const eigiInstallCalls = (calls) => calls.filter((call) => /install-eigi-desktop\.ps1 .*-Install/.test(call.key));
+
+test('declining Eigi Desktop skips its install, remembers the answer, and does not block readiness', async () => {
+  const store = memoryStore();
+  const { system, calls } = eigiMissingSystem(store);
+  const result = await system.runSetup({ approved: true, installEigi: false });
+
+  assert.deepEqual(eigiInstallCalls(calls), [], 'Eigi Desktop must not be installed after the user declined it');
+  assert.equal(store.peek().preferences.eigiDesktop, 'declined');
+  const install = result.stages.find((stage) => stage.name === 'INSTALL');
+  assert.ok(install.lines.some((line) => /skip/.test(line) && /Claude, Codex and Chinese models/.test(line)));
+  const check = result.checks.find((item) => item.id === 'eigi-desktop');
+  assert.equal(check.state, SetupState.DISABLED);
+  assert.equal(check.blocking, false);
+  assert.ok(result.report.lines.includes('Eigi Desktop: SKIPPED BY CHOICE'));
+
+  // A later repair reuses the saved answer instead of installing Eigi.
+  const again = eigiMissingSystem(store);
+  await again.system.runSetup({ approved: true, repairOnly: true });
+  assert.deepEqual(eigiInstallCalls(again.calls), []);
+
+  const verify = await again.system.runVerify({ pairingVerified: true });
+  assert.equal(verify.checks.find((item) => item.id === 'eigi-desktop').state, SetupState.DISABLED);
+});
+
+test('accepting Eigi Desktop installs it and tells the user it runs Claude, Codex and Chinese models', async () => {
+  const store = memoryStore();
+  const { system, calls } = eigiMissingSystem(store);
+  const result = await system.runSetup({ approved: true, installEigi: true });
+
+  assert.equal(eigiInstallCalls(calls).length, 1);
+  assert.equal(store.peek().preferences.eigiDesktop, 'install');
+  const install = result.stages.find((stage) => stage.name === 'INSTALL');
+  assert.ok(install.lines.some((line) => /Eigi Desktop.*installed/.test(line) && /Claude, Codex and Chinese models/.test(line)));
+  assert.equal(result.checks.find((item) => item.id === 'eigi-desktop').state, SetupState.ENABLED);
+});
+
+test('Eigi Desktop choice: flags, answers and saved preference', async () => {
+  const { eigiFromArgs, parseEigiAnswer, planFor } = await import('../src/cli/setup-commands.js');
+  const { resolveEigiChoice } = await import('../src/setup/index.js');
+  assert.equal(eigiFromArgs(['--yes']), null);
+  assert.equal(eigiFromArgs(['--yes', '--eigi']), true);
+  assert.equal(eigiFromArgs(['--no-eigi']), false);
+  assert.equal(parseEigiAnswer(''), true);
+  assert.equal(parseEigiAnswer('y'), true);
+  assert.equal(parseEigiAnswer('n'), false);
+  assert.equal(parseEigiAnswer('nope'), false);
+  assert.equal(resolveEigiChoice(null, {}), true);
+  assert.equal(resolveEigiChoice(null, { preferences: { eigiDesktop: 'declined' } }), false);
+  assert.equal(resolveEigiChoice(true, { preferences: { eigiDesktop: 'declined' } }), true);
+  assert.ok(planFor(['codex', 'claude']).some((line) => /Eigi Desktop/.test(line) && /Claude, Codex and Chinese models/.test(line)));
+  assert.ok(!planFor(['codex', 'claude'], { eigi: false }).some((line) => /Eigi Desktop/.test(line)));
+});
+
+/* ── Chrome Remote Desktop install and service ───────────────────────────── */
+
+const CRD_MISSING_ROUTE = [/^powershell\.exe .*install-chrome-remote-desktop\.ps1 .*VerifyOnly/, { code: 2, stdout: '{"installed":false,"service":"NOT FOUND","state":"DISABLED","reason":"Chrome Remote Desktop host and chromoting service were not found."}' }];
+const CRD_INSTALLED_STOPPED = '{"installed":true,"path":"C:\\\\Program Files (x86)\\\\Google\\\\Chrome Remote Desktop\\\\CurrentVersion\\\\remoting_host.exe","version":"140.0","service":"STOPPED","serviceStartType":"Manual","installerVerified":true,"signatureStatus":"Valid","installerExitCode":0,"state":"ENABLED","reason":null}';
+
+function crdSystem(routes) {
+  const { exec, calls } = createFakeExec([
+    ...routes,
+    ...WINDOWS_ROUTES(), ...CLAUDE_ROUTES(), ...CODEX_ROUTES(), ...DESKTOP_ROUTE(), ...POWER_ROUTES()
+  ]);
+  const system = createSetupSystem({
+    exec, platform: 'win32', arch: 'x64', release: '10.0.22631', nodeVersion: 'v22.0.0',
+    internetProbe: async () => true, launch: async () => ({ pid: 777 }), isProcessAlive: () => true,
+    scriptPath: 'scripts/enable-codex-desktop-remote.ps1', sleep: async () => {}
+  });
+  return { system, calls };
+}
+
+test('setup installs a missing Chrome Remote Desktop host, then opens Google\'s page to turn on access', async () => {
+  const { system, calls } = crdSystem([
+    CRD_MISSING_ROUTE,
+    [/^powershell\.exe .*install-chrome-remote-desktop\.ps1 .*-Install/, { code: 0, stdout: CRD_INSTALLED_STOPPED }],
+    [/^cmd\.exe .*start/, { code: 0 }]
+  ]);
+  const result = await system.runSetup({ approved: true });
+
+  const install = calls.filter((call) => /install-chrome-remote-desktop\.ps1 .*-Install .*-DownloadUrl https:\/\/dl\.google\.com\/edgedl\/chrome-remote-desktop\/chromeremotedesktophost\.msi/.test(call.key));
+  assert.equal(install.length, 1, 'the pinned Google MSI must be installed exactly once');
+  assert.ok(calls.some((call) => call.command === 'cmd.exe' && call.args.includes('https://remotedesktop.google.com/access')));
+
+  const host = result.checks.find((check) => check.id === 'chrome-remote-desktop-host');
+  const service = result.checks.find((check) => check.id === 'chrome-remote-desktop-service');
+  assert.equal(host.state, SetupState.ENABLED);
+  assert.equal(service.state, SetupState.MANUAL_ACTION_REQUIRED, 'a stopped service means the PIN step is still pending');
+  const stage = result.stages.find((item) => item.name === 'INSTALL');
+  assert.ok(stage.lines.some((line) => /Turn on/.test(line) && /PIN/.test(line)));
+});
+
+test('a running chromoting service needs no browser page and verifies as ENABLED', async () => {
+  const { system, calls } = crdSystem([]);
+  const result = await system.runSetup({ approved: true });
+  assert.ok(!calls.some((call) => call.command === 'cmd.exe'));
+  assert.equal(result.checks.find((check) => check.id === 'chrome-remote-desktop-service').state, SetupState.ENABLED);
+});
+
+test('Chrome Remote Desktop: declined UAC is a manual step, and a missing service after install fails', async () => {
+  const { classifyChromeRemoteDesktopResult, chromeRemoteDesktopServiceState } = await import('../src/setup/index.js');
+  const uac = classifyChromeRemoteDesktopResult({ code: 2, stdout: '{"installed":false,"state":"MANUAL_ACTION_REQUIRED","reason":"Windows administrator approval (UAC) was declined."}' }, { installing: true });
+  assert.equal(uac.state, SetupState.MANUAL_ACTION_REQUIRED);
+  assert.match(uac.reason, /UAC/);
+
+  const timeout = classifyChromeRemoteDesktopResult({ code: 124, stdout: '' }, { installing: true });
+  assert.equal(timeout.state, SetupState.UNKNOWN);
+
+  assert.equal(chromeRemoteDesktopServiceState({ installed: true, state: SetupState.ENABLED, service: 'NOT FOUND' }), SetupState.FAILED);
+  assert.equal(chromeRemoteDesktopServiceState({ installed: true, state: SetupState.ENABLED, service: 'STOPPED' }), SetupState.MANUAL_ACTION_REQUIRED);
+  assert.equal(chromeRemoteDesktopServiceState({ installed: true, state: SetupState.ENABLED, service: 'RUNNING' }), SetupState.ENABLED);
+  assert.equal(chromeRemoteDesktopServiceState({ installed: false, state: SetupState.DISABLED, service: 'NOT FOUND' }), SetupState.DISABLED);
+});
+
+test('Chrome Remote Desktop helper enforces TLS 1.2, UAC handling and service registration', async () => {
+  const script = await fs.readFile(new URL('../scripts/install-chrome-remote-desktop.ps1', import.meta.url), 'utf8');
+  assert.match(script, /Tls12/);
+  assert.match(script, /NativeErrorCode -eq 1223/);
+  assert.match(script, /chromoting\) was not registered/);
+  assert.match(script, /Get-AuthenticodeSignature/);
+});
+
+test('bundled helper scripts resolve from the package, not the working directory', async () => {
+  const { defaultChromeRemoteDesktopScript, defaultEigiInstallerScript } = await import('../src/setup/index.js');
+  const previous = process.cwd();
+  process.chdir('/');
+  try {
+    for (const file of [defaultChromeRemoteDesktopScript(), defaultEigiInstallerScript()]) {
+      await fs.access(file);
+    }
+  } finally {
+    process.chdir(previous);
+  }
+});
+
+/* ── Eigi-first setup: no separate Codex/Claude steps by default ────────── */
+
+test('default /setup does not install, configure, or start Codex or Claude', async () => {
+  const { system, calls } = engineSystem();
+  const result = await system.runSetup({ approved: true, providers: [] });
+  const providerCalls = calls.filter((call) => (
+    /^(claude|codex)\b/.test(call.key) ||
+    /enable-codex-desktop-remote/.test(call.key) ||
+    /@openai\/codex|@anthropic-ai\/claude-code/.test(call.key)
+  ));
+  assert.deepEqual(providerCalls.map((call) => call.key), []);
+  for (const name of ['AUTH_CHECK', 'CLAUDE_CONFIGURATION', 'CODEX_CONFIGURATION', 'DESKTOP_SETTINGS', 'START_SERVICES']) {
+    assert.equal(result.stages.find((stage) => stage.name === name).skipped, true, `${name} must be skipped`);
+  }
+  assert.ok(!result.checks.some((check) => /^(claude|codex)-/.test(check.id)));
+  assert.ok(result.checks.some((check) => check.id === 'eigi-desktop'));
+  assert.ok(result.checks.some((check) => check.id === 'chrome-remote-desktop-service'));
+  assert.ok(!result.report.lines.some((line) => /^(Codex|Claude) remote control/.test(line)));
+
+  const verify = await system.runVerify({ providers: [] });
+  assert.ok(!verify.checks.some((check) => /^(claude|codex)-|desktop-found|allow-connections|keep-awake-app/.test(check.id)));
+});
+
+test('the CLI defaults to the Eigi-first plan and only adds provider steps on request', async () => {
+  const { planFor, setupPlan } = await import('../src/cli/setup-commands.js');
+  assert.ok(!setupPlan.some((line) => /Claude CLI|Codex daemon|Codex Desktop/.test(line)));
+  assert.ok(planFor([]).some((line) => /Claude, Codex and Chinese models/.test(line)));
+  assert.ok(planFor(['codex']).some((line) => /Codex daemon/.test(line)));
 });

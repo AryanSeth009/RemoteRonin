@@ -1,5 +1,16 @@
 /** Small, dependency-free helpers shared by every setup module. */
 
+import { fileURLToPath } from 'node:url';
+
+/**
+ * Absolute path of a PowerShell helper shipped in the package's `scripts/` folder.
+ * Resolved from this module rather than the working directory, so setup also
+ * works when `remoteronin` is started from another folder or a global install.
+ */
+export function bundledScript(name) {
+  return fileURLToPath(new URL(`../../scripts/${name}`, import.meta.url));
+}
+
 const VERSION_PATTERN = /(\d+)\.(\d+)\.(\d+)/;
 
 export function parseVersion(value) {

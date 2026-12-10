@@ -6,12 +6,13 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { createSetupCommands, setupPlan } from './setup-commands.js';
+import { createSetupCommands, planFor, parseEigiAnswer } from './setup-commands.js';
 import {
  EXIT_CODE,
  redact as redactText,
  inspectEigiDesktop,
  installEigiDesktop,
+ EIGI_DESKTOP_TIP,
  inspectChromeRemoteDesktop,
  installChromeRemoteDesktop,
  prepareMobileCompanion,
@@ -36,7 +37,7 @@ async function load(){await ensureStorage();try{const c=JSON.parse(await fs.read
 async function save(config){await ensureStorage();const write=async()=>{await fs.mkdir(path.dirname(configFile),{recursive:true});const temp=configFile+'.tmp';await fs.writeFile(temp,JSON.stringify(config,null,2)+'\n',{mode:0o600});await fs.rename(temp,configFile);};try{await write();}catch(e){if(!['EPERM','EACCES','EROFS'].includes(e.code)||dataDir===path.resolve('.remoteronin'))throw e;useWorkspaceStorage();await ensureStorage();await write();}}
 async function log(level,event,message){const write=async()=>{await ensureStorage();await fs.mkdir(path.dirname(logFile),{recursive:true});await fs.appendFile(logFile,JSON.stringify({timestamp:new Date().toISOString(),level,component:'command',event,message:redact(message)})+'\n');};try{await write();}catch(e){if(!['EPERM','EACCES','EROFS'].includes(e.code)||dataDir===path.resolve('.remoteronin'))throw e;useWorkspaceStorage();await write();}}
 
-const toolDefs=[['git','Git',['git'],['--version']],['node','Node.js',['node'],['--version']],['npm','npm',['npm.cmd','npm'],['--version']],['codex','Codex CLI',['codex.cmd','codex'],['--version']],['claude','Claude Code',['claude.exe','claude'],['--version']],['opencode','OpenCode',['opencode.cmd','opencode'],['--version']],['vscode','VS Code',['code.cmd','code'],['--version']]];
+const toolDefs=[['git','Git',['git'],['--version']],['node','Node.js',['node'],['--version']],['npm','npm',['npm.cmd','npm'],['--version']],['opencode','OpenCode',['opencode.cmd','opencode'],['--version']],['vscode','VS Code',['code.cmd','code'],['--version']]];
 async function detectTools(){return Promise.all(toolDefs.map(async([id,name,commands,args])=>{for(const command of commands){const where=await run('where.exe',[command],undefined,3000);if(where.code)continue;const version=await run(command,args,undefined,5000);return{id,name,installed:true,healthy:version.code===0,path:where.stdout.split(/\r?\n/)[0],version:version.code===0?(version.stdout||version.stderr).split(/\r?\n/)[0]||'UNKNOWN':'VERSION CHECK FAILED'};}return{id,name,installed:false,healthy:false};}));}
 async function remoteStatus(){const roots=[process.env['ProgramFiles(x86)']||'C:\\Program Files (x86)',process.env.ProgramFiles||'C:\\Program Files'];let hostPath;for(const root of roots){const candidate=path.join(root,'Google','Chrome Remote Desktop','CurrentVersion','remoting_host.exe');try{await fs.access(candidate);hostPath=candidate;break;}catch{}}const service=await run('sc.exe',['query','chromoting'],undefined,5000);return{installed:Boolean(hostPath)||service.code===0,service:service.code?'NOT FOUND':/RUNNING/.test(service.stdout)?'RUNNING':/STOPPED/.test(service.stdout)?'STOPPED':'UNKNOWN',hostPath,configuration:'VERIFICATION REQUIRED'};}
 async function projectState(){const c=await load();return{config:c,active:c.projects.find(p=>p.id===c.activeProjectId)};}
@@ -46,8 +47,6 @@ const installerCatalog={
  git:{name:'Git',kind:'winget',package:'Git.Git',tool:'git'},
  node:{name:'Node.js LTS + npm',kind:'winget',package:'OpenJS.NodeJS.LTS',tool:'node'},
  vscode:{name:'Visual Studio Code',kind:'winget',package:'Microsoft.VisualStudioCode',tool:'vscode'},
- codex:{name:'Codex CLI',kind:'npm-global',package:'@openai/codex@latest',tool:'codex'},
- claude:{name:'Claude Code',kind:'npm-global',package:'@anthropic-ai/claude-code',tool:'claude'},
  browser:{name:'Playwright + Chromium',kind:'playwright'},
  eigi:{name:'Eigi Desktop 1.4.2',kind:'eigi-installer'},
  remote:{name:'Chrome Remote Desktop',kind:'chrome-remote-desktop'},
@@ -63,16 +62,16 @@ async function installOne(id,tools){
  if(id==='browser'&&await hasPlaywright())return{ok:true,message:'Playwright: already installed'};
  if(definition.kind==='eigi-installer'){
   const current=await inspectEigiDesktop({exec:(command,args,options={})=>run(command,args,options.cwd,options.timeout)});
-  if(current.installed)return{ok:true,message:`Eigi Desktop: already installed${current.version?` (${current.version})`:''}`};
+  if(current.installed)return{ok:true,message:`Eigi Desktop: already installed${current.version?` (${current.version})`:''}. ${EIGI_DESKTOP_TIP}`};
   const installed=await installEigiDesktop({exec:(command,args,options={})=>run(command,args,options.cwd,options.timeout),approved:true});
-  return{ok:installed.installed,message:installed.installed?`Eigi Desktop: installed and verified${installed.version?` (${installed.version})`:''}`:`Eigi Desktop: installation failed (${installed.reason||installed.state})`};
+  return{ok:installed.installed,message:installed.installed?`Eigi Desktop: installed and verified${installed.version?` (${installed.version})`:''}. ${EIGI_DESKTOP_TIP}`:`Eigi Desktop: installation failed (${installed.reason||installed.state})`};
  }
  if(definition.kind==='chrome-remote-desktop'){
   const invoke=(command,args,options={})=>run(command,args,options.cwd,options.timeout);
   const current=await inspectChromeRemoteDesktop({exec:invoke});
   if(current.installed)return{ok:true,message:`Chrome Remote Desktop: already installed${current.version?` (${current.version})`:''}`};
   const installed=await installChromeRemoteDesktop({exec:invoke,approved:true});
-  return{ok:installed.installed,message:installed.installed?`Chrome Remote Desktop: installed and verified${installed.version?` (${installed.version})`:''}`:`Chrome Remote Desktop: installation failed (${installed.reason||installed.state})`};
+  return{ok:installed.installed,message:installed.installed?`Chrome Remote Desktop: installed and verified${installed.version?` (${installed.version})`:''}; service ${installed.service}. Run /remote open to turn on remote access and choose your PIN.`:`Chrome Remote Desktop: installation failed (${installed.reason||installed.state})`};
  }
  if(definition.kind==='official-page'){const opened=await run('cmd.exe',['/c','start','','https://remotedesktop.google.com/access'],undefined,10000);return{ok:opened.code===0,message:opened.code===0?'Chrome Remote Desktop official setup opened; complete Google sign-in and choose your own PIN.':`Could not open Chrome Remote Desktop setup: ${opened.stderr||'unknown error'}`};}
  if(definition.kind==='download-page'){const opened=await run('cmd.exe',['/c','start','','https://opencode.ai/docs'],undefined,10000);return{ok:opened.code===0,message:opened.code===0?'OpenCode official download page opened; Windows package-manager installation is not currently automated.':`Could not open OpenCode documentation: ${opened.stderr||'unknown error'}`};}
@@ -92,17 +91,16 @@ async function installOne(id,tools){
  return{ok:false,message:`${definition.name}: unsupported installer method`};
 }
 async function installSelection(selection){
- const groups={required:['node','git','remote'],ai:['codex','claude','opencode','eigi'],browser:['browser'],eigi:['eigi'],recommended:['node','git','vscode','codex','claude','opencode','eigi','browser','remote']};
+ const groups={required:['node','git','remote'],ai:['eigi'],browser:['browser'],eigi:['eigi'],recommended:['node','git','vscode','eigi','browser','remote']};
  const ids=groups[selection]||[selection]; const tools=await detectTools(); const lines=[]; let ok=true;
  for(const id of ids){const installed=await installOne(id,tools);ok&&=installed.ok;lines.push(item(installed.ok?'OK':'ERROR',installed.message));await log(installed.ok?'OK':'ERROR','installer',installed.message);}
- if(['ai','recommended'].includes(selection)){const configured=await setupCommands.runRemoteSetup({approved:true,allowInstall:false});ok&&=configured.ok;lines.push(...configured.lines);await log(configured.ok?'OK':'WARN','ai-remote-setup',`Provider remote control finished with exit code ${configured.exitCode}`);}
  lines.push(item('INFO','Restart the terminal if a newly installed command is not detected yet.'));
  lines.push(item('WARN','Remote sign-in and PIN creation always remain manual.'));
  return out('SETUP INSTALLATION',lines,ok);
 }
 
 const setupCommands=createSetupCommands({getDataDir:()=>dataDir,out,item,rawLine,log,installSelection});
-const help=[['/help','Show supported commands'],['/setup','One-command remote-control + desktop/mobile setup'],['/setup install <group> --yes','Install required/ai/eigi/browser/recommended'],['/setup verify','Read-only verification of every setup requirement'],['/setup repair --yes','Repair only failed or disabled components'],['/status','Show real host status'],['/tools','Detect developer tools'],['/doctor','Run diagnostics'],['/remote [open]','Inspect/open Chrome Remote Desktop'],['/mobile [setup --yes]','Inspect phone or open the Android Play Store page'],['/projects','List registered projects'],['/project add <path> [name]','Register a project'],['/project select <name>','Select a project'],['/project remove <name>','Remove project registration'],['/changes','Show Git changes'],['/diff [--staged]','Show Git diff'],['/preview [url]','Check preview reachability'],['/screenshot [url]','Capture with optional Playwright'],['/logs','Show log location'],['/settings [url <url>]','Show/update settings'],['/clear','Clear interactive output'],['/exit','Exit']];
+const help=[['/help','Show supported commands'],['/setup','One-command setup: Eigi Desktop + Chrome Remote Desktop + phone access'],['/setup install <group> --yes','Install required/ai/eigi/browser/recommended'],['/setup verify','Read-only verification of every setup requirement'],['/setup [--eigi|--no-eigi]','Install or skip Eigi Desktop (Claude, Codex and Chinese models in one agent)'],['/setup repair --yes','Repair only failed or disabled components'],['/status','Show real host status'],['/tools','Detect developer tools'],['/doctor','Run diagnostics'],['/remote [open]','Inspect/open Chrome Remote Desktop'],['/mobile [setup --yes]','Inspect phone or open the Android Play Store page'],['/projects','List registered projects'],['/project add <path> [name]','Register a project'],['/project select <name>','Select a project'],['/project remove <name>','Remove project registration'],['/changes','Show Git changes'],['/diff [--staged]','Show Git diff'],['/preview [url]','Check preview reachability'],['/screenshot [url]','Capture with optional Playwright'],['/logs','Show log location'],['/settings [url <url>]','Show/update settings'],['/clear','Clear interactive output'],['/exit','Exit']];
 const handlers={
  help:async()=>out('COMMANDS',help.map(([a,b])=>item('INFO',a.padEnd(31)+b))),
  setup:setupCommands.setupHandler,
@@ -272,10 +270,12 @@ async function renderBanner(tools){
 const ask=(rl,question)=>new Promise(resolve=>rl.question(question,answer=>resolve(answer.trim())));
 async function setupWizard(rl){
  console.log(`\n${C.bold}${C.gold}REMOTERONIN SETUP${C.reset}`);
- for(const line of setupPlan)console.log(`${C.white}•${C.reset} ${line}`);
+ console.log(`\n${C.gold}INSTALL EIGI DESKTOP?${C.reset} ${EIGI_DESKTOP_TIP}`);
+ const eigi=parseEigiAnswer(await ask(rl,`${C.yellow}Install Eigi Desktop? [Y/n]: ${C.reset}`));
+ for(const line of planFor([],{eigi}))console.log(`${C.white}•${C.reset} ${line}`);
  const approved=(await ask(rl,`\n${C.yellow}Continue? This may download software, request Windows approval, and disable plugged-in sleep. [y/N]: ${C.reset}`)).toLowerCase();
  if(!['y','yes'].includes(approved)){console.log(`${C.muted}Setup cancelled. No system changes were made.${C.reset}`);return;}
- print(await execute(['setup'],{approved:true,noPrompt:true}));
+ print(await execute(['setup',eigi?'--eigi':'--no-eigi'],{approved:true,noPrompt:true}));
 }
 async function interactive(){await banner();const tools=await detectTools();console.log(`${C.gold}${C.bold}AVAILABLE TOOLS${C.reset}`);for(const t of tools)console.log(`${t.healthy?C.green:C.gray}${t.installed?'●':'○'} ${t.name.padEnd(18)} ${t.installed?t.version:'NOT FOUND'}${C.reset}`);console.log(`\n${C.muted}Real host detection · No simulated data · Type /help${C.reset}\n`);const rl=readline.createInterface({input:process.stdin,output:process.stdout,terminal:true,historySize:100});const prompt=()=>rl.question(`${C.green}devremote@aryan:~$ ${C.reset}`,async raw=>{if(raw.trim()==='/exit'||raw.trim()==='exit'){rl.close();return;}if(raw.trim()==='/clear'||raw.trim()==='clear'){await banner();prompt();return;}try{const result=await execute(parseInput(raw));print(result);if(result.data?.setupWizard)await setupWizard(rl);}catch(e){print(out('PARSE ERROR',[item('ERROR',e.message)],false));}prompt();});rl.on('SIGINT',()=>rl.close());rl.on('close',()=>{console.log(`\n${C.muted}DevRemote session closed.${C.reset}`);});prompt();}
 async function modernInteractive(){

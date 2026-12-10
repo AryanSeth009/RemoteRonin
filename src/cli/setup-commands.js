@@ -6,7 +6,8 @@ import {
   formatReport,
   formatVerification,
   SetupState,
-  EXIT_CODE
+  EXIT_CODE,
+  EIGI_DESKTOP_TIP
 } from '../setup/index.js';
 
 /**
@@ -18,26 +19,30 @@ import {
  */
 
 export const setupPlan = Object.freeze([
-  'Install missing prerequisites through the Windows Package Manager (winget).',
-  'Download Eigi Desktop 1.4.2 from downloads.eigi.ai, verify its Windows signature, install it silently, and confirm the application is present.',
-  'Download Google\'s signed Chrome Remote Desktop Windows MSI, install it with Windows approval, and verify the host and service.',
+  'Check Windows, PowerShell, Node.js, npm, Git and winget, and install missing prerequisites through the Windows Package Manager (winget).',
+  `Download Eigi Desktop 1.4.2 from downloads.eigi.ai, verify its Windows signature, install it silently, and confirm the application is present. ${EIGI_DESKTOP_TIP}`,
+  'Download Google\'s signed Chrome Remote Desktop Windows MSI, install it with Windows approval, verify the host and its service, and open Google\'s page to turn on remote access.',
   'If one ADB-authorized Android phone is connected, open its official Chrome Remote Desktop Play Store page; iPhone and iPad use official web access.',
-  'Configure Claude Code remote control only through official Claude CLI commands.',
-  'Enable the Codex daemon auto-start feature and start the official remote-control daemon.',
-  'Enable Codex Desktop "Allow connections" and "Keep this PC awake" using Windows UI Automation.',
   'Disable plugged-in sleep so this PC stays reachable, recording the previous value for rollback.',
-  'Start the required background processes and independently verify every component.',
+  'Independently verify every component.',
   'No password, MFA prompt, PIN, or pairing code is ever read, typed, or stored.'
 ]);
 
-/** Only describe the providers the user actually asked for. */
-export function planFor(providers = ['codex', 'claude']) {
+/** Advanced, opt-in only (`--providers codex|claude|both`): separate provider remote control. */
+const providerPlan = Object.freeze([
+  'Configure Claude Code remote control only through official Claude CLI commands.',
+  'Enable the Codex daemon auto-start feature and start the official remote-control daemon.',
+  'Enable Codex Desktop "Allow connections" and "Keep this PC awake" using Windows UI Automation.'
+]);
+
+/** Only describe what this run will actually do. */
+export function planFor(providers = [], { eigi = true } = {}) {
   const wants = new Set(providers);
-  return setupPlan.filter((line) => {
-    if (/Claude/.test(line)) return wants.has('claude');
-    if (/Codex/.test(line)) return wants.has('codex');
-    return true;
-  });
+  const extra = providerPlan.filter((line) => (/Claude/.test(line) ? wants.has('claude') : wants.has('codex')));
+  return [
+    ...setupPlan.filter((line) => (/Eigi Desktop/.test(line) ? eigi : true)),
+    ...extra
+  ];
 }
 
 /** Read `--providers codex|claude|both`, or the shorthand `--codex` / `--claude`. */
@@ -55,6 +60,20 @@ export function providersFromArgs(args = []) {
   if (args.includes('--codex')) picked.push('codex');
   if (args.includes('--claude')) picked.push('claude');
   return picked.length ? picked : null;
+}
+
+/** `--eigi` installs Eigi Desktop, `--no-eigi` skips it; null means "not said". */
+export function eigiFromArgs(args = []) {
+  if (args.includes('--no-eigi')) return false;
+  if (args.includes('--eigi')) return true;
+  return null;
+}
+
+/** Empty answer means yes: Eigi Desktop is part of the documented default setup. */
+export function parseEigiAnswer(answer) {
+  const value = String(answer ?? '').trim();
+  if (value === '') return true;
+  return /^(y|yes)$/i.test(value);
 }
 
 const LEVEL_FOR_STATE = (state) => {
@@ -91,25 +110,28 @@ export function createSetupCommands({ dataDir, getDataDir, out, item, rawLine = 
     return { ok: ready, exitCode: result.exitCode, lines, result };
   }
 
-  async function confirmSetup() {
+  async function confirmSetup({ eigi = null, providers = [] } = {}) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     const ask = (question) => new Promise((resolve) => rl.question(question, resolve));
+    const picked = providers;
 
-    // Which providers first, so the summary only promises what will happen.
-    console.log('\nWHICH REMOTE CONTROL SHOULD BE CONFIGURED?');
-    console.log('  1. Codex only');
-    console.log('  2. Claude only');
-    console.log('  3. Both');
-    const choice = String(await ask('Select [3]: ')).trim();
-    const picked = choice === '1' ? ['codex'] : choice === '2' ? ['claude'] : ['codex', 'claude'];
+    // Eigi Desktop is optional, so ask unless --eigi / --no-eigi already answered.
+    let installEigi = eigi;
+    if (installEigi === null) {
+      console.log('\nINSTALL EIGI DESKTOP?');
+      console.log(`  ${EIGI_DESKTOP_TIP}`);
+      console.log('  If it is already installed, nothing is downloaded.');
+      installEigi = parseEigiAnswer(await ask('Install Eigi Desktop? [Y/n]: '));
+    }
 
     console.log('\nSETUP WILL MAKE THESE CHANGES');
-    for (const line of planFor(picked)) console.log(`  • ${line}`);
-    console.log(`  • Providers selected: ${picked.join(' + ')}`);
+    for (const line of planFor(picked, { eigi: installEigi })) console.log(`  • ${line}`);
+    if (picked.length) console.log(`  • Separate provider remote control: ${picked.join(' + ')}`);
+    console.log(`  • Eigi Desktop: ${installEigi ? 'install if missing' : 'skip'}`);
 
     const answer = await ask('\nContinue? [y/N]: ');
     rl.close();
-    return { approved: /^(y|yes)$/i.test(String(answer || '').trim()), providers: picked };
+    return { approved: /^(y|yes)$/i.test(String(answer || '').trim()), providers: picked, installEigi };
   }
 
   async function setupHandler(args, options = {}) {
@@ -117,11 +139,12 @@ export function createSetupCommands({ dataDir, getDataDir, out, item, rawLine = 
     const sub = (args[0] || '').toLowerCase();
     const approved = options.approved === true || flags.has('--yes');
     let providers = providersFromArgs(args);
+    let installEigi = eigiFromArgs(args);
 
     if (sub === 'verify') {
       const result = await setupSystem().runVerify({
         pairingVerified: flags.has('--pairing-verified'),
-        ...(providers ? { providers } : {})
+        providers: providers ?? []
       });
       const lines = formatVerification(result)
         .slice(1)
@@ -153,9 +176,10 @@ export function createSetupCommands({ dataDir, getDataDir, out, item, rawLine = 
     let granted = approved;
     if (!granted) {
       if (process.stdin.isTTY && !options.noPrompt) {
-        const confirmation = await confirmSetup();
+        const confirmation = await confirmSetup({ eigi: installEigi, providers: providers ?? [] });
         granted = confirmation.approved;
         providers = providers ?? confirmation.providers;
+        installEigi = confirmation.installEigi;
       }
       if (!granted) {
         return out('SETUP APPROVAL REQUIRED', [
@@ -173,7 +197,10 @@ export function createSetupCommands({ dataDir, getDataDir, out, item, rawLine = 
       allowLogin: flags.has('--login'),
       allowPower: !flags.has('--no-power'),
       allowInstall: !flags.has('--no-install'),
-      providers: providers ?? ['codex', 'claude']
+      // Eigi Desktop runs Claude, Codex and Chinese models itself, so separate
+      // Codex/Claude setup only runs when explicitly asked for with --providers.
+      providers: providers ?? [],
+      installEigi
     });
     const lines = [];
     for (const stage of result.stages) {

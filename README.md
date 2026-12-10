@@ -4,12 +4,11 @@
 
 # RemoteRonin
 
-**One installation. One terminal. Multiple developer tools. Remote access from anywhere.**
+**One agent for Claude, Codex and Chinese models. Full control of your PC from your phone. One command to set it up.**
 
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/AryanSeth009/RemoteRonin)
 [![Node](https://img.shields.io/badge/node-%E2%89%A5%2020-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org)
 [![Core dependencies](https://img.shields.io/badge/core%20dependencies-0-FFCA28?style=flat-square)](#-how-it-works)
-[![Tests](https://img.shields.io/badge/tests-16%20passing-16C60C?style=flat-square)](#-development)
 [![License](https://img.shields.io/badge/license-MIT-235A97?style=flat-square)](LICENSE)
 
 [Quick start](#-quick-start) · [Screenshots](#-screenshots) · [Commands](#-command-reference) · [How it works](#-how-it-works) · [Troubleshooting](#-troubleshooting)
@@ -20,18 +19,27 @@
 
 ## What is RemoteRonin?
 
-RemoteRonin is a Windows command center that lives in your terminal. It checks what is actually installed on the machine, opens the official Chrome Remote Desktop setup, registers your projects, reviews Git changes, and verifies browser previews — without a browser window, a background server, or a cloud account.
-
-The core is a single Node.js file that imports **nothing outside the standard library**, so cloning and running it never depends on a package registry.
+RemoteRonin turns a Windows PC into an AI workstation you can drive from anywhere. Run `/setup` once and it gets you:
 
 | | |
 |---|---|
-| 🛰️ **Real host detection** | Reports installed tools, versions, the Chrome Remote Desktop host and service state. Missing tools stay `NOT FOUND` — nothing is simulated. |
-| 🥷 **Shinobi startup artwork** | A true-color dot-matrix portrait resampled to your terminal's real rows and columns, so the whole screen fits without scrolling. |
-| 🧰 **Guided installer** | `/setup` walks through required core, AI developer tools, browser verification, or everything — with explicit approval before anything downloads. |
-| 📁 **Project registry** | Register folders once, switch the active project, then inspect real Git status and diffs. |
-| 🌐 **Preview checks** | Time a URL, and optionally capture a Playwright screenshot with console and network errors. |
-| 🔐 **Nothing secret touches disk** | No PINs, tokens, cookies, or provider credentials are read, stored, or logged. |
+| 🤖 **One agent, every model** | Installs **Eigi Desktop**, where you can use **Claude, Codex and Chinese models in a single agent**. No separate Claude Code or Codex CLI setup. |
+| 📱 **Your phone is the remote** | Installs Google's official **Chrome Remote Desktop** host and points your Android phone, iPhone or iPad at it. |
+| 🖥️ **Full PC control** | From the phone you see and control the whole desktop: Eigi, your editor, your browser, everything. |
+| 🔋 **Always reachable** | Turns off sleep while the PC is plugged in, so it is there when you connect. |
+| ✅ **Honest status** | Every component reports a real state (`Enabled`, `Disabled`, `Manual action required`, `Failed`, …). Nothing is simulated. |
+| 🔐 **No secrets touched** | Never reads, stores or logs passwords, tokens, cookies, remote PINs, MFA codes or pairing codes. |
+
+The core is a single Node.js runtime that imports **nothing outside the standard library**, so cloning and running it never depends on a package registry.
+
+```text
+   ┌──────────────┐   Chrome Remote Desktop   ┌──────────────────────────────┐
+   │ Your phone   │ ────────────────────────▶ │ Your Windows PC              │
+   │ Android/iOS  │     full desktop control  │  └─ Eigi Desktop             │
+   └──────────────┘                           │      Claude · Codex · Chinese│
+                                              │      models in one agent     │
+                                              └──────────────────────────────┘
+```
 
 ---
 
@@ -42,12 +50,12 @@ The core is a single Node.js file that imports **nothing outside the standard li
 | Requirement | Why RemoteRonin needs it | Check it |
 |---|---|---|
 | **Windows 10 / 11** | The runtime targets Windows specifically | `$env:OS` |
-| **Node.js ≥ 20** | Runs the CLI and the installer | `node --version` |
-| **npm** | Ships with Node; used by `setup.ps1` and optional packages | `npm --version` |
-| **Git** | Powers `/changes`, `/diff`, and project cloning | `git --version` |
-| **PowerShell 5.1+** | Runs `setup.ps1` and `verify-install.ps1` | `$PSVersionTable.PSVersion` |
+| **Node.js ≥ 20** | Runs the CLI and the installer (setup can install it for you) | `node --version` |
+| **npm** | Ships with Node; used for optional packages | `npm --version` |
+| **Git** | Clone the repo; powers `/changes` and `/diff` | `git --version` |
+| **PowerShell 5.1+** | Runs the setup helpers | `$PSVersionTable.PSVersion` |
 
-Missing something? Install [Node.js LTS](https://nodejs.org) and [Git for Windows](https://git-scm.com/download/win), then reopen the terminal so `PATH` refreshes.
+Missing something? `/setup` installs Node.js and Git through `winget` after you approve, or install [Node.js LTS](https://nodejs.org) and [Git for Windows](https://git-scm.com/download/win) yourself and reopen the terminal.
 
 ### 2. Clone the repository
 
@@ -62,55 +70,53 @@ cd RemoteRonin
 .\remoteronin.ps1 setup
 ```
 
-That single command checks Windows, PowerShell and Node.js, installs missing prerequisites, Eigi Desktop and the Chrome Remote Desktop host **only after you approve it**, then runs the whole remote-control setup: Codex daemon, Codex Desktop toggles, Claude remote control, keep-awake, mobile handoff, process start-up and verification.
-
-You approve **once**. RemoteRonin prints exactly what it is about to change, then works unattended. If you are already signed in to Codex and Claude, there is nothing else to do.
+That single command checks Windows, PowerShell, Node.js, npm, Git and winget, then, **only after you approve**, installs what is missing: Eigi Desktop, the Chrome Remote Desktop host, and any missing prerequisites. It keeps the PC awake while plugged in, helps you set up your phone, and verifies everything at the end.
 
 ```text
+INSTALL EIGI DESKTOP?
+  In Eigi Desktop you can use Claude, Codex and Chinese models in a single agent.
+  If it is already installed, nothing is downloaded.
+Install Eigi Desktop? [Y/n]:
+
 SETUP WILL MAKE THESE CHANGES
-  - Download Eigi Desktop 1.4.2 from downloads.eigi.ai, verify its Windows signature, install it silently, and confirm the application is present.
-  - Download Google's signed Chrome Remote Desktop MSI, install it with Windows approval, and verify the host and service.
-  - If one ADB-authorized Android phone is connected, open the official Play Store listing on that phone. iPhone and iPad use the official web client.
-  • Install missing prerequisites through the Windows Package Manager (winget).
-  • Configure Claude Code remote control only through official Claude CLI commands.
-  • Enable the Codex daemon auto-start feature and start the official remote-control daemon.
-  • Enable Codex Desktop "Allow connections" and "Keep this PC awake" using Windows UI Automation.
+  • Check Windows, PowerShell, Node.js, npm, Git and winget, and install missing prerequisites through the Windows Package Manager (winget).
+  • Download Eigi Desktop 1.4.2 from downloads.eigi.ai, verify its Windows signature, install it silently, and confirm the application is present. In Eigi Desktop you can use Claude, Codex and Chinese models in a single agent.
+  • Download Google's signed Chrome Remote Desktop Windows MSI, install it with Windows approval, verify the host and its service, and open Google's page to turn on remote access.
+  • If one ADB-authorized Android phone is connected, open its official Chrome Remote Desktop Play Store page; iPhone and iPad use official web access.
   • Disable plugged-in sleep so this PC stays reachable, recording the previous value for rollback.
-  • Start the required background processes and independently verify every component.
+  • Independently verify every component.
   • No password, MFA prompt, PIN, or pairing code is ever read, typed, or stored.
+  • Eigi Desktop: install if missing
 
 Continue? [y/N]:
 ```
 
-### Choosing Codex, Claude, or both
+You approve **once**, then setup runs unattended. The only things left for you are the ones that must stay yours:
 
-Setup asks which provider you actually use before it prints the plan:
+- Signing in to Google on the Chrome Remote Desktop page that setup opens, clicking **Turn on**, and choosing your own PIN.
+- Approving the Windows UAC prompt for the Chrome Remote Desktop installer.
+- Tapping **Install** on your phone and, for Android, approving USB debugging.
+- Signing in to your models inside Eigi Desktop.
 
-```text
-WHICH REMOTE CONTROL SHOULD BE CONFIGURED?
-  1. Codex only
-  2. Claude only
-  3. Both
-Select [3]:
-```
+#### Skipping Eigi Desktop
 
-A provider you do not select is **skipped completely** — nothing is installed, configured, or verified for it, and it can never block the result. The same applies when a selected provider is not installed: it is reported as skipped rather than failed.
-
-```powershell
-.\remoteronin.ps1 setup --yes --providers codex
-.\remoteronin.ps1 setup --yes --providers claude
-.\remoteronin.ps1 setup --yes --providers both
-.\remoteronin.ps1 setup verify --providers codex
-```
-
-For unattended scripts, `--yes` replaces that prompt — it is only accepted because the scope is printed in full first:
+Pressing Enter at the Eigi question installs it. Answering `n` skips it: verification then reports `Eigi Desktop installed (skipped by choice)` as `DISABLED`, which never blocks the result. The answer is saved (a preference, not a credential), so `/setup repair --yes` and `/setup verify` respect it. Non-interactive runs use `--eigi` or `--no-eigi`; a bare `--yes` installs it. Install it later with `/setup install eigi --yes`.
 
 ```powershell
 .\remoteronin.ps1 setup --yes
+.\remoteronin.ps1 setup --yes --no-eigi
 ```
 
 <details>
 <summary>Blocked by “running scripts is disabled on this system”?</summary>
+
+Use the CMD launcher, which needs no PowerShell script execution:
+
+```bat
+start.cmd setup
+```
+
+or bypass the policy for this one run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\remoteronin.ps1 setup
@@ -118,23 +124,28 @@ powershell -ExecutionPolicy Bypass -File .\remoteronin.ps1 setup
 
 </details>
 
-`remoteronin.ps1` also runs from any working directory; it locates the repository from its own path. It never elevates the whole application — elevation is requested for the package-manager install alone, and Windows UAC remains a hard security boundary.
+`remoteronin.ps1` runs from any working directory; it locates the repository from its own path. It never elevates the whole application. Elevation is requested only for installers, and Windows UAC remains a hard security boundary.
 
-### 4. Launch the terminal
+### 4. Connect from your phone
+
+| Phone | What to do |
+|---|---|
+| **Android** | Plug it in with USB debugging on and setup opens the Chrome Remote Desktop Play Store page on the phone. Tap **Install**, open the app, and pick this PC. |
+| **iPhone / iPad** | Open `https://remotedesktop.google.com/access` in Safari, sign in with the same Google account, and pick this PC. |
+
+Enter your PIN on the phone and you have the full desktop. Open Eigi Desktop and work with Claude, Codex or Chinese models from wherever you are. Once you have connected, record it:
+
+```powershell
+.\remoteronin.ps1 setup verify --pairing-verified
+```
+
+### 5. Launch the terminal
 
 ```powershell
 .\start.cmd
 ```
 
-The startup screen appears, every tool is detected live, and the `ronin@aryan:~$` prompt is yours.
-
-### 5. Or run setup from inside the terminal
-
-```text
-/setup
-```
-
-The same engine drives every entry point, so `/setup`, `.\remoteronin.ps1 setup` and `.\start.cmd setup --yes` can never drift apart.
+The startup screen appears, every tool is detected live, and the `ronin@aryan:~$` prompt is yours. `/setup` from inside the terminal drives the same engine as `.\remoteronin.ps1 setup` and `.\start.cmd setup --yes`.
 
 ### Optional — browser screenshots
 
@@ -152,67 +163,56 @@ npx playwright install chromium
 RemoteRonin runs a fixed state machine and reports one explicit state per stage:
 
 ```text
-PREFLIGHT → APPROVAL → INSTALL → AUTH CHECK → CLAUDE CONFIGURATION
-→ CODEX CONFIGURATION → DESKTOP SETTINGS → KEEP-AWAKE
-→ START SERVICES → VERIFY → FINAL REPORT
+PREFLIGHT → APPROVAL → INSTALL → KEEP-AWAKE → VERIFY → FINAL REPORT
 ```
 
 Every stage ends in exactly one of `ENABLED`, `ALREADY_ENABLED`, `DISABLED`, `UNSUPPORTED`, `BLOCKED_BY_POLICY`, `LOGIN_REQUIRED`, `MANUAL_ACTION_REQUIRED`, `UNKNOWN` or `FAILED`. There is no optimistic path: a component that cannot be proven stays `UNKNOWN`.
 
 ### What gets installed
 
-Only missing prerequisites, and only with your approval:
+Only missing components, and only with your approval:
 
 | Component | Installed via | When |
 |---|---|---|
+| Eigi Desktop 1.4.2 | pinned HTTPS installer from `downloads.eigi.ai` | if absent and you did not skip it; Authenticode signature and Eigi identity must validate |
+| Chrome Remote Desktop host | pinned HTTPS MSI from `dl.google.com` | if absent; Authenticode signature and Google publisher identity must validate |
 | Node.js LTS (+ npm) | `winget` `OpenJS.NodeJS.LTS` | only if `node` is absent |
 | Git | `winget` `Git.Git` | only if `git` is absent |
-| Eigi Desktop 1.4.2 | pinned HTTPS installer from `downloads.eigi.ai` | only if the application is absent; Authenticode signature and Eigi identity must validate |
-| Chrome Remote Desktop host | pinned HTTPS MSI from `dl.google.com` | only if absent; Authenticode signature and Google publisher identity must validate |
-| Codex CLI | `npm install -g @openai/codex` (via `/setup install ai --yes`) | only if missing |
-| Claude Code | `npm install -g @anthropic-ai/claude-code` (via `/setup install ai --yes`) | only if missing |
 
-Already-installed components are skipped. Nothing is upgraded silently.
+Already-installed components are skipped. Nothing is upgraded silently. RemoteRonin does **not** install Claude Code or the Codex CLI: Eigi Desktop is the agent.
 
-The Eigi installer URL is fixed to `https://downloads.eigi.ai/desktop/stable/windows-x64/Eigi-Setup-1.4.2-x64.exe`. RemoteRonin downloads it to a unique temporary directory, requires a valid Windows Authenticode signature whose identity mentions Eigi, runs its silent installer, independently detects the installed executable, and removes the temporary installer. A failed signature or failed post-install detection is reported as `FAILED`; it is never treated as success.
+**Eigi Desktop.** The installer URL is fixed to `https://downloads.eigi.ai/desktop/stable/windows-x64/Eigi-Setup-1.4.2-x64.exe`. RemoteRonin downloads it to a unique temporary directory, requires a valid Windows Authenticode signature whose identity mentions Eigi, runs its silent installer, independently detects the installed executable, and removes the temporary installer. A failed signature or failed post-install detection is `FAILED`, never success.
 
-The Chrome Remote Desktop MSI is pinned to Google's official download URL and receives the same signature and post-install checks. Windows may show a UAC approval prompt. Google sign-in, host authorization and PIN creation stay on Google's official interface and are never automated or stored.
+**Chrome Remote Desktop.** Installed from Google's signed MSI (`https://dl.google.com/edgedl/chrome-remote-desktop/chromeremotedesktophost.msi`). The helper forces TLS 1.2 for the download, requires a valid Authenticode signature from Google, runs the MSI silently behind the normal Windows UAC prompt, and only reports success once both `remoting_host.exe` and the `chromoting` Windows service exist. A declined UAC prompt or a busy Windows Installer is `MANUAL_ACTION_REQUIRED` (run `/setup repair --yes` to retry); any other MSI error is `FAILED` with the path of the installer log. The `chromoting` service only starts after you turn on remote access, so while it is stopped setup opens `https://remotedesktop.google.com/access`, where you sign in with Google, click **Turn on** and choose your own PIN. Google sign-in, host authorization and PIN creation stay on Google's interface and are never automated or stored.
 
-For Android, `/setup` can detect one ADB-authorized connected phone and open the official Chrome Remote Desktop Play Store listing. Android still requires you to tap **Install** on the phone. For iPhone and iPad, RemoteRonin provides `https://remotedesktop.google.com/access`; ordinary Windows scripts cannot silently install an iOS app.
+**Phones.** For Android, setup detects one ADB-authorized connected phone, checks whether Chrome Remote Desktop is installed, and opens the official Play Store listing when it is not. You still tap **Install** on the phone. For iPhone and iPad, RemoteRonin gives you `https://remotedesktop.google.com/access`; a Windows script cannot install an iOS app.
 
 ### What settings are changed
 
 | Setting | Scope | How it is verified |
 |---|---|---|
-| Codex `daemon_auto_start` | Codex CLI feature flag | re-listed with `codex features list` |
-| Codex remote-control daemon | started, not installed | NDJSON summary + live pid, control socket, or the app-owned daemon |
-| Codex Desktop **Allow connections** | the app's own UI Automation toggle | `TogglePattern` state re-read from the control |
-| Codex Desktop **Keep this PC awake** | the app's own UI Automation toggle | `TogglePattern` state re-read from the control |
-| Claude `remoteControlAtStartup` | only when the installed CLI exposes `claude config` | `claude config get` re-read |
-| Claude remote-control session | a supervised session process | launched process, then verified |
 | Plugged-in sleep timeout | Windows power scheme (AC only) | `powercfg /query` re-read |
 
-RemoteRonin deliberately does **not** touch: battery settings, accounts, credentials, keychain entries, `--dangerously-skip-permissions`, broad filesystem permissions, or any undocumented provider file.
+That is the only system setting RemoteRonin changes. It does **not** touch battery settings, accounts, credentials, keychain entries, broad filesystem permissions, or any undocumented provider file.
 
-### Already logged in
+<details>
+<summary>Advanced: separate Codex or Claude remote control</summary>
 
-If Codex and Claude are already authenticated, setup completes without any manual action. It confirms authentication with `codex login status` and `claude auth status` — it never reads a credential file — and reuses the existing login.
-
-### When a login is required
-
-If a provider needs a sign-in, RemoteRonin reports `LOGIN_REQUIRED` and stops that provider only; the other one still finishes. Re-run with `--login` to open **only** the official provider login page:
+The engine still contains the earlier Codex and Claude remote-control automation (official CLIs and Codex Desktop UI Automation only). It never runs unless you ask for it explicitly, and it never installs either CLI:
 
 ```powershell
-.\remoteronin.ps1 setup --yes --login
+.\remoteronin.ps1 setup --yes --providers codex
+.\remoteronin.ps1 setup --yes --providers claude
+.\remoteronin.ps1 setup --yes --providers both
 ```
 
-RemoteRonin never types into, reads, or automates a password, MFA, CAPTCHA, or authorization-code field. It polls the official authentication status, continues automatically once you finish, and times out safely if you do not.
+</details>
 
 ---
 
 ## ✅ Verify, repair, and roll back
 
-Verification is read-only — it changes nothing and starts nothing:
+Verification is read-only. It changes nothing and starts nothing:
 
 ```powershell
 .\remoteronin.ps1 setup verify
@@ -221,36 +221,23 @@ Verification is read-only — it changes nothing and starts nothing:
 ```text
 REMOTE SETUP VERIFICATION
 
-[OK] Claude Code installed
-[OK] Claude Code version supports remote control
-[LOGIN] Claude authentication verified
-[OK] Codex CLI installed
-[OK] Codex authentication verified
-[OK] Codex remote-control capability available
-[OK] Codex daemon auto-start enabled
-[OK] Codex remote daemon running
-[OK] Codex Desktop found
-[OK] Codex Desktop Allow connections enabled
-[OK] Codex Desktop Keep this PC awake enabled
 [OK] Plugged-in sleep disabled
 [OK] Eigi Desktop installed
+[OK] Chrome Remote Desktop host installed
+[MANUAL] Chrome Remote Desktop service running (remote access turned on)
 [OK] Host is online and available
 [UNKNOWN] Mobile pairing verified
 
 Overall status: PAIRING REQUIRED
 ```
 
-Repair only the components that are failed or disabled, and only those:
+Repair only the components that are failed, missing or disabled:
 
 ```powershell
 .\remoteronin.ps1 setup repair --yes
 ```
 
-`PAIRING REQUIRED` is reported on purpose: a phone must actually connect before the setup claims to be ready. Once you have paired and confirmed the connection, record it explicitly:
-
-```powershell
-.\remoteronin.ps1 setup verify --pairing-verified
-```
+`PAIRING REQUIRED` is reported on purpose: a phone must actually connect before setup claims to be ready. After you connect, run `setup verify --pairing-verified`.
 
 ### Exit codes
 
@@ -266,21 +253,12 @@ Repair only the components that are failed or disabled, and only those:
 
 ### Rollback
 
-Every change is reversible with the official tool:
-
 ```powershell
-# Stop the Codex remote-control daemon
-codex remote-control stop
-
-# Re-enable plugged-in sleep (value recorded in %APPDATA%\RemoteRonin\setup-state.json)
+# Re-enable plugged-in sleep (previous value recorded in %APPDATA%\RemoteRonin\setup-state.json)
 powercfg /change standby-timeout-ac 30
-
-# Turn the Codex Desktop toggles off in Settings → Connections → Control this PC
-# Change the Claude default back:
-claude config set remoteControlAtStartup false --global
 ```
 
-The previous plugged-in standby value is stored in `%APPDATA%\RemoteRonin\setup-state.json` under `keepAwake.previousSeconds`.
+Uninstall Eigi Desktop or Chrome Remote Desktop from **Settings → Apps** like any other app. The previous plugged-in standby value is stored in `%APPDATA%\RemoteRonin\setup-state.json` under `keepAwake.previousSeconds`.
 
 ---
 
@@ -309,8 +287,9 @@ Every command works interactively (`/tools`) and, unless marked otherwise, non-i
 | Command | What it does | Non-interactive |
 |---|---|---|
 | `/help` | List every supported command | `.\start.cmd help` |
-| `/setup` | One-command remote-control setup with a single approval | `.\start.cmd setup` |
+| `/setup` | One-command setup: Eigi Desktop, Chrome Remote Desktop, phone access, keep-awake | `.\start.cmd setup` |
 | `/setup install <required\|ai\|eigi\|browser\|recommended> --yes` | Install a group with explicit approval | `.\start.cmd setup install recommended --yes` |
+| `/setup --eigi` / `--no-eigi` | Install or skip Eigi Desktop (Claude, Codex and Chinese models in one agent) without the prompt | `.\remoteronin.ps1 setup --yes --no-eigi` |
 | `/setup verify` | Read-only verification of every requirement | `.\remoteronin.ps1 setup verify` |
 | `/setup repair --yes` | Repair only failed or disabled components | `.\remoteronin.ps1 setup repair --yes` |
 | `/status` | Host, OS, Node version, tool and remote summary | `.\start.cmd status` |
@@ -342,14 +321,14 @@ flowchart LR
     T["Interactive terminal<br/>/setup"] --> R["Command registry"]
     R --> E
     E --> P["Preflight detection<br/>real host state"]
-    E --> A["Claude Code<br/>official CLI only"]
-    E --> X["Codex CLI + daemon<br/>allow-listed features"]
-    E --> U["Codex Desktop<br/>UI Automation"]
+    E --> G["Eigi Desktop<br/>Claude · Codex · Chinese models"]
+    E --> C["Chrome Remote Desktop<br/>signed MSI + service check"]
+    E --> M["Phone handoff<br/>Android Play Store / iOS web"]
     E --> W["Windows keep-awake<br/>powercfg, AC only"]
     P --> S[("%APPDATA%/RemoteRonin<br/>config, logs, setup-state")]
-    A --> S
-    X --> S
-    U --> S
+    G --> S
+    C --> S
+    M --> S
     W --> S
 ```
 
@@ -363,15 +342,18 @@ RemoteRonin/
 ├─ src/setup/                  # Setup engine
 │  ├─ engine.js                #   state machine, verification, report
 │  ├─ preflight.js             #   real host detection
-│  ├─ claude.js                #   official Claude CLI automation
-│  ├─ codex.js                 #   feature flags + remote daemon
-│  ├─ codex-desktop.js         #   bridge to UI Automation
+│  ├─ eigi.js                  #   Eigi Desktop install + detection
+│  ├─ chrome-remote-desktop.js #   CRD host install + service check
+│  ├─ mobile.js                #   Android (ADB) / iOS handoff
+│  ├─ claude.js, codex.js, codex-desktop.js  # advanced, opt-in only (--providers)
 │  ├─ power.js                 #   plugged-in keep-awake
 │  ├─ supervisor.js            #   bounded-retry process supervision
 │  ├─ redact.js                #   credential redaction
 │  ├─ logger.js                #   NDJSON, whitelisted fields only
 │  └─ exec.js                  #   single process boundary
-├─ scripts/enable-codex-desktop-remote.ps1  # UI Automation only
+├─ scripts/install-eigi-desktop.ps1          # signed Eigi installer
+├─ scripts/install-chrome-remote-desktop.ps1 # signed Google MSI
+├─ scripts/enable-codex-desktop-remote.ps1   # advanced, opt-in only
 ├─ config/default.json         # Seed configuration
 ├─ tests/                      # node --test: parser, layout, setup engine
 ├─ assets/images/              # Screenshots used by this README
@@ -418,15 +400,13 @@ If `%APPDATA%` is read-only, RemoteRonin falls back to `.remoteronin\` inside th
 
 | Symptom | Fix |
 |---|---|
-| `running scripts is disabled on this system` | `powershell -ExecutionPolicy Bypass -File .\remoteronin.ps1 setup` |
+| `running scripts is disabled on this system` | Run `start.cmd setup`, or `powershell -ExecutionPolicy Bypass -File .\remoteronin.ps1 setup` |
 | `node is not recognized` | Install Node.js LTS, then open a **new** terminal so `PATH` refreshes |
 | A tool shows `NOT FOUND` although it is installed | The current shell predates the install — reopen the terminal and run `/tools` |
 | `winget` missing during setup | Install **App Installer** from the Microsoft Store, or install that tool manually |
-| Setup exits `3` / `LOGIN_REQUIRED` | A provider is signed out. Run `.\remoteronin.ps1 setup --yes --login` and finish the official login |
 | Setup exits `2` / `PAIRING REQUIRED` | The host side is ready; pair your phone, then re-run `setup verify --pairing-verified` |
 | Setup exits `4` / `BLOCKED_BY_POLICY` | Your account plan or organisation policy does not allow it. RemoteRonin will not work around that |
-| `Allow connections` stays `UNKNOWN` | Codex Desktop was not reachable through accessibility. Open Settings → Connections → Control this PC once, then run `setup repair --yes` |
-| Claude preference shows `UNSUPPORTED` | This Claude Code build has no `claude config` command; remote control is started per session instead |
+| `Chrome Remote Desktop service running` shows `MANUAL` | Remote access is not turned on yet. Open `https://remotedesktop.google.com/access`, click **Turn on**, choose a PIN, then run `setup verify` |
 | Chromium download fails | Run `npm install playwright` then `npx playwright install chromium` yourself |
 | Eigi Desktop installation fails | Confirm `downloads.eigi.ai` is reachable and that the installer has a valid Windows signature identifying Eigi; unsigned or mismatched installers are intentionally rejected |
 | Chrome Remote Desktop installation fails | Confirm `dl.google.com` is reachable and approve the Windows UAC prompt; unsigned or non-Google installers are rejected |
@@ -440,7 +420,7 @@ If `%APPDATA%` is read-only, RemoteRonin falls back to `.remoteronin\` inside th
 ## 🔐 Safety and privacy
 
 - **No credentials.** RemoteRonin never reads, stores, or logs remote-access PINs, tokens, cookies, authorization codes, or provider credentials.
-- **Official interfaces only.** Claude and Codex are driven exclusively through their published CLIs; Codex Desktop through Windows UI Automation accessibility patterns.
+- **Official installers only.** Eigi Desktop and Chrome Remote Desktop come from pinned HTTPS URLs and must pass Windows signature checks before they run.
 - **No input automation.** No screen coordinates, no synthetic keystrokes, no image matching, no clicking on login, MFA, CAPTCHA, PIN, or QR surfaces.
 - **No security bypass.** Windows UAC, provider authentication, workspace policy, RBAC and organisation restrictions are treated as hard boundaries. RemoteRonin cannot and will not bypass them.
 - **Explicit consent.** Installs, elevation, and the plugged-in keep-awake change happen only after you approve the printed scope. Battery behaviour is never modified.
