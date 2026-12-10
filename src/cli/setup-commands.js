@@ -22,7 +22,7 @@ export const setupPlan = Object.freeze([
   'Check Windows, PowerShell, Node.js, npm, Git and winget, and install missing prerequisites through the Windows Package Manager (winget).',
   `Download Eigi Desktop 1.4.2 from downloads.eigi.ai, verify its Windows signature, install it silently, and confirm the application is present. ${EIGI_DESKTOP_TIP}`,
   'Download Google\'s signed Chrome Remote Desktop Windows MSI, install it with Windows approval, verify the host and its service, and open Google\'s page to turn on remote access.',
-  'If one ADB-authorized Android phone is connected, open its official Chrome Remote Desktop Play Store page; iPhone and iPad use official web access.',
+  'Open Chrome Remote Desktop on Google Play in this PC\'s browser so you can install it on your Android phone; if an ADB-authorized phone is connected, also open the Play Store page on the phone. iPhone and iPad use official web access.',
   'Disable plugged-in sleep so this PC stays reachable, recording the previous value for rollback.',
   'Independently verify every component.',
   'No password, MFA prompt, PIN, or pairing code is ever read, typed, or stored.'

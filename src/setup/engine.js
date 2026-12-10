@@ -18,7 +18,7 @@ import { inspectCodex, startCodexDaemon } from './codex.js';
 import { configureCodexDesktop, defaultScriptPath as defaultDesktopScript } from './codex-desktop.js';
 import { inspectEigiDesktop, installEigiDesktop, uninstallEigiDesktop, defaultEigiInstallerScript, EIGI_DESKTOP_TIP } from './eigi.js';
 import { inspectChromeRemoteDesktop, installChromeRemoteDesktop, uninstallChromeRemoteDesktop, defaultChromeRemoteDesktopScript, openChromeRemoteDesktopAccess, chromeRemoteDesktopServiceState, CHROME_REMOTE_DESKTOP_ACCESS_URL } from './chrome-remote-desktop.js';
-import { prepareMobileCompanion } from './mobile.js';
+import { prepareMobileCompanion, openPlayStoreOnPc, ANDROID_CRD_STORE_URL, IOS_CRD_WEB_URL } from './mobile.js';
 import { configureKeepAwake, restoreKeepAwake, readAcStandbySeconds } from './power.js';
 import { launchDetached } from './supervisor.js';
 import { sleepDefault } from './util.js';
@@ -397,6 +397,33 @@ export function createSetupSystem(options = {}) {
             : `Chrome Remote Desktop: open ${CHROME_REMOTE_DESKTOP_ACCESS_URL}, sign in with Google, click "Turn on" for this PC and choose your own PIN, then run /setup verify.`
         ]
       };
+    }
+
+    // Phone app: open Chrome Remote Desktop on Google Play in this PC's browser,
+    // so the user can click Install and send it to their phone. Done right after
+    // the host is installed, or once if it was never shown, unless a connected
+    // phone already has the app.
+    if (parts.remote && host.chromeRemoteDesktop?.installed && host.mobileCompanion?.androidInstalled !== true) {
+      const saved = stateStore ? await stateStore.read().catch(() => ({})) : {};
+      const justInstalled = Boolean(install.installedNow?.chromeRemoteDesktop);
+      if (justInstalled || !saved.phoneStorePageOpenedAt) {
+        const opened = await openPlayStoreOnPc({ exec }).catch(() => false);
+        host.mobileCompanion = { ...(host.mobileCompanion || {}), pcStorePageOpened: opened };
+        if (opened && stateStore) {
+          const latest = await stateStore.read().catch(() => ({}));
+          await stateStore.write({ ...latest, phoneStorePageOpenedAt: now().toISOString() }).catch(() => {});
+        }
+        install = {
+          ...install,
+          lines: [
+            ...install.lines,
+            opened
+              ? 'Phone app: opened Chrome Remote Desktop on Google Play in your browser. Click Install and choose your Android phone.'
+              : `Phone app: open ${ANDROID_CRD_STORE_URL} in your browser, click Install and choose your Android phone.`,
+            `iPhone/iPad: open ${IOS_CRD_WEB_URL} in Safari and sign in with the same Google account.`
+          ]
+        };
+      }
     }
     stages.push({ name: 'INSTALL', state: install.state, lines: install.lines });
     // Remember what this run installed, so `/setup undo` removes only that.
@@ -1004,7 +1031,7 @@ export function buildReport({ host, claude, codex, daemon, desktop, power, servi
     ...(parts.remote ? [
     `Chrome Remote Desktop host: ${host?.chromeRemoteDesktop?.installed ? `INSTALLED${host.chromeRemoteDesktop.version ? ` (${host.chromeRemoteDesktop.version})` : ''}` : label(host?.chromeRemoteDesktop?.state)}`,
     `Chrome Remote Desktop service: ${host?.chromeRemoteDesktop?.service || 'UNKNOWN'}${chromeRemoteDesktopServiceState(host?.chromeRemoteDesktop) === SetupState.MANUAL_ACTION_REQUIRED ? ` (turn on remote access and set your PIN at ${CHROME_REMOTE_DESKTOP_ACCESS_URL})` : ''}`,
-    `Android companion: ${host?.mobileCompanion?.androidInstalled === true ? 'INSTALLED' : host?.mobileCompanion?.storeOpened ? 'PLAY STORE OPENED; APPROVAL REQUIRED ON PHONE' : host?.mobileCompanion?.androidConnected ? 'NOT INSTALLED' : 'NO ADB-AUTHORIZED PHONE DETECTED'}`,
+    `Android companion: ${host?.mobileCompanion?.androidInstalled === true ? 'INSTALLED' : host?.mobileCompanion?.storeOpened ? 'PLAY STORE OPENED; APPROVAL REQUIRED ON PHONE' : host?.mobileCompanion?.pcStorePageOpened ? 'GOOGLE PLAY OPENED IN YOUR BROWSER: CLICK INSTALL AND PICK YOUR PHONE' : host?.mobileCompanion?.androidConnected ? 'NOT INSTALLED' : 'NO ADB-AUTHORIZED PHONE DETECTED'}`,
     'iPhone/iPad companion: use https://remotedesktop.google.com/access in the browser.',
     `Plugged-in sleep: ${power?.state === SetupState.ENABLED || power?.state === SetupState.ALREADY_ENABLED ? 'DISABLED' : label(power?.state)}`
     ] : []),

@@ -1053,7 +1053,7 @@ test('setup installs a missing Chrome Remote Desktop host, then opens Google\'s 
 test('a running chromoting service needs no browser page and verifies as ENABLED', async () => {
   const { system, calls } = crdSystem([]);
   const result = await system.runSetup({ approved: true });
-  assert.ok(!calls.some((call) => call.command === 'cmd.exe'));
+  assert.ok(!calls.some((call) => call.command === 'cmd.exe' && call.args.includes('https://remotedesktop.google.com/access')), 'no access page when remote access is already on');
   assert.equal(result.checks.find((check) => check.id === 'chrome-remote-desktop-service').state, SetupState.ENABLED);
 });
 
@@ -1251,4 +1251,47 @@ test('/setup in the shell asks through the shell prompt and leaves stdin running
   assert.equal(asked.length, 2, 'menu choice, then Continue?');
   assert.equal(runs[0].scope, 'eigi');
   assert.equal(runs[0].approved, true);
+});
+
+/* ── Phone app: Google Play opened on the PC ─────────────────────────────── */
+
+const PLAY_URL = 'https://play.google.com/store/apps/details?id=com.google.chromeremotedesktop';
+const playCalls = (calls) => calls.filter((call) => call.command === 'cmd.exe' && call.args.includes(PLAY_URL));
+
+function remoteSystem(store, routes = []) {
+  const { exec, calls } = createFakeExec([
+    ...routes, [/^cmd\.exe .*start/, { code: 0 }],
+    ...WINDOWS_ROUTES(), ...CLAUDE_ROUTES(), ...CODEX_ROUTES(), ...DESKTOP_ROUTE(), ...POWER_ROUTES()
+  ]);
+  const system = createSetupSystem({
+    exec, platform: 'win32', arch: 'x64', release: '10.0.22631', nodeVersion: 'v22.0.0',
+    internetProbe: async () => true, launch: async () => ({ pid: 777 }), isProcessAlive: () => true,
+    scriptPath: 'scripts/enable-codex-desktop-remote.ps1', sleep: async () => {}, stateStore: store
+  });
+  return { system, calls };
+}
+
+test('after installing Chrome Remote Desktop, setup opens its Google Play page in the PC browser', async () => {
+  const store = memoryStore();
+  const { system, calls } = remoteSystem(store, [
+    CRD_MISSING_ROUTE,
+    [/^powershell\.exe .*install-chrome-remote-desktop\.ps1 .*-Install/, { code: 0, stdout: CRD_INSTALLED_STOPPED }]
+  ]);
+  const result = await system.runSetup({ approved: true, providers: [], scope: 'remote' });
+  assert.equal(playCalls(calls).length, 1);
+  assert.ok(store.peek().phoneStorePageOpenedAt);
+  const install = result.stages.find((stage) => stage.name === 'INSTALL');
+  assert.ok(install.lines.some((line) => /Google Play in your browser/.test(line)));
+  assert.ok(result.report.lines.some((line) => /GOOGLE PLAY OPENED IN YOUR BROWSER/.test(line)));
+});
+
+test('the Google Play page is not reopened on every run, and never for an Eigi-only run', async () => {
+  const store = memoryStore({ phoneStorePageOpenedAt: '2026-12-10T00:00:00.000Z' });
+  const again = remoteSystem(store);
+  await again.system.runSetup({ approved: true, providers: [], scope: 'remote' });
+  assert.equal(playCalls(again.calls).length, 0);
+
+  const eigiOnly = remoteSystem(memoryStore());
+  await eigiOnly.system.runSetup({ approved: true, providers: [], scope: 'eigi' });
+  assert.equal(playCalls(eigiOnly.calls).length, 0);
 });

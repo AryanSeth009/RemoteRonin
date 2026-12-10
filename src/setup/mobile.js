@@ -86,3 +86,13 @@ export async function prepareMobileCompanion({ exec, approved = false, openStore
       : 'The Play Store page could not be opened on the connected Android device.'
   };
 }
+
+/**
+ * Open the Chrome Remote Desktop page on Google Play in this PC's browser. From
+ * there the user clicks Install and picks their phone; Google Play sends the app
+ * to it. Nothing is installed by RemoteRonin and no account data is read.
+ */
+export async function openPlayStoreOnPc({ exec }) {
+  const opened = await exec('cmd.exe', ['/d', '/c', 'start', '', ANDROID_CRD_STORE_URL], { timeout: 15000 });
+  return opened.code === 0;
+}

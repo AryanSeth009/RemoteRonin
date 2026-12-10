@@ -138,7 +138,7 @@ SETUP WILL MAKE THESE CHANGES
   • Check Windows, PowerShell, Node.js, npm, Git and winget, and install missing prerequisites through the Windows Package Manager (winget).
   • Download Eigi Desktop 1.4.2 from downloads.eigi.ai, verify its Windows signature, install it silently, and confirm the application is present. In Eigi Desktop you can use Claude, Codex and Chinese models like Kimi (Moonshot) and GLM (Z.AI) in a single agent.
   • Download Google's signed Chrome Remote Desktop Windows MSI, install it with Windows approval, verify the host and its service, and open Google's page to turn on remote access.
-  • If one ADB-authorized Android phone is connected, open its official Chrome Remote Desktop Play Store page; iPhone and iPad use official web access.
+  • Open Chrome Remote Desktop on Google Play in this PC's browser so you can install it on your Android phone; if an ADB-authorized phone is connected, also open the Play Store page on the phone. iPhone and iPad use official web access.
   • Disable plugged-in sleep so this PC stays reachable, recording the previous value for rollback.
   • Independently verify every component.
   • No password, MFA prompt, PIN, or pairing code is ever read, typed, or stored.
@@ -186,7 +186,7 @@ powershell -ExecutionPolicy Bypass -File .\remoteronin.ps1 setup
 
 | Phone | What to do |
 |---|---|
-| **Android** | Plug it in with USB debugging on and setup opens the Chrome Remote Desktop Play Store page on the phone. Tap **Install**, open the app, and pick this PC. |
+| **Android** | Setup opens Chrome Remote Desktop on Google Play in your PC's browser. Click **Install** and choose your phone, or plug the phone in with USB debugging on and setup opens the Play Store page on the phone. Then open the app and pick this PC. |
 | **iPhone / iPad** | Open `https://remotedesktop.google.com/access` in Safari, sign in with the same Google account, and pick this PC. |
 
 Enter your PIN on the phone and you have the full desktop. Open Eigi Desktop and work with Claude, Codex or Chinese models from wherever you are. Once you have connected, record it:
@@ -241,7 +241,7 @@ Already-installed components are skipped. Nothing is upgraded silently. RemoteRo
 
 **Chrome Remote Desktop.** Installed from Google's signed MSI (`https://dl.google.com/edgedl/chrome-remote-desktop/chromeremotedesktophost.msi`). The helper forces TLS 1.2 for the download, requires a valid Authenticode signature from Google, runs the MSI silently behind the normal Windows UAC prompt, and only reports success once both `remoting_host.exe` and the `chromoting` Windows service exist. A declined UAC prompt or a busy Windows Installer is `MANUAL_ACTION_REQUIRED` (run `/setup repair --yes` to retry); any other MSI error is `FAILED` with the path of the installer log. The `chromoting` service only starts after you turn on remote access, so while it is stopped setup opens `https://remotedesktop.google.com/access`, where you sign in with Google, click **Turn on** and choose your own PIN. Google sign-in, host authorization and PIN creation stay on Google's interface and are never automated or stored.
 
-**Phones.** For Android, setup detects one ADB-authorized connected phone, checks whether Chrome Remote Desktop is installed, and opens the official Play Store listing when it is not. You still tap **Install** on the phone. For iPhone and iPad, RemoteRonin gives you `https://remotedesktop.google.com/access`; a Windows script cannot install an iOS app.
+**Phones.** Right after Chrome Remote Desktop is installed, setup opens its Google Play page in your PC's browser: click **Install** and pick your Android phone, and Google Play sends the app to it. (It is shown once, not on every run.) If an ADB-authorized phone is plugged in, setup also checks whether the app is installed and opens the Play Store listing on the phone itself. You still tap **Install** on the phone. For iPhone and iPad, RemoteRonin gives you `https://remotedesktop.google.com/access`; a Windows script cannot install an iOS app.
 
 ### What settings are changed
 
