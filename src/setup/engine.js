@@ -15,9 +15,9 @@ import { createLogger, createFileSink } from './logger.js';
 import { detectHost, probeInternet, summariseHost } from './preflight.js';
 import { inspectClaude } from './claude.js';
 import { inspectCodex, startCodexDaemon } from './codex.js';
-import { configureCodexDesktop } from './codex-desktop.js';
-import { inspectEigiDesktop, installEigiDesktop, EIGI_DESKTOP_TIP } from './eigi.js';
-import { inspectChromeRemoteDesktop, installChromeRemoteDesktop } from './chrome-remote-desktop.js';
+import { configureCodexDesktop, defaultScriptPath as defaultDesktopScript } from './codex-desktop.js';
+import { inspectEigiDesktop, installEigiDesktop, defaultEigiInstallerScript, EIGI_DESKTOP_TIP } from './eigi.js';
+import { inspectChromeRemoteDesktop, installChromeRemoteDesktop, defaultChromeRemoteDesktopScript, openChromeRemoteDesktopAccess, chromeRemoteDesktopServiceState, CHROME_REMOTE_DESKTOP_ACCESS_URL } from './chrome-remote-desktop.js';
 import { prepareMobileCompanion } from './mobile.js';
 import { configureKeepAwake, readAcStandbySeconds } from './power.js';
 import { launchDetached } from './supervisor.js';
@@ -160,11 +160,11 @@ export function createSetupSystem(options = {}) {
     const host = await detectHost(hostDeps);
     host.eigiDesktop = await inspectEigiDesktop({
       exec,
-      scriptPath: eigiScriptPath || path.resolve('scripts', 'install-eigi-desktop.ps1')
+      scriptPath: eigiScriptPath || defaultEigiInstallerScript()
     }).catch(() => ({ installed: false, state: SetupState.UNKNOWN, reason: 'Eigi Desktop detection failed.' }));
     host.chromeRemoteDesktop = await inspectChromeRemoteDesktop({
       exec,
-      scriptPath: chromeRemoteDesktopScriptPath || path.resolve('scripts', 'install-chrome-remote-desktop.ps1')
+      scriptPath: chromeRemoteDesktopScriptPath || defaultChromeRemoteDesktopScript()
     }).catch(() => ({ installed: false, state: SetupState.UNKNOWN, reason: 'Chrome Remote Desktop detection failed.' }));
     host.mobileCompanion = await prepareMobileCompanion({ exec, approved: false, openStore: false })
       .catch(() => ({ state: SetupState.UNKNOWN, androidConnected: false, androidInstalled: null, storeOpened: false, reason: 'Mobile companion detection failed.' }));
@@ -205,7 +205,7 @@ export function createSetupSystem(options = {}) {
     if (!enableDesktop) return { state: SetupState.UNSUPPORTED, reason: 'desktop automation disabled' };
     return configureCodexDesktop({
       exec,
-      scriptPath: scriptPath || path.resolve('scripts', 'enable-codex-desktop-remote.ps1'),
+      scriptPath: scriptPath || defaultDesktopScript(),
       enableKeepAwake: !verifyOnly,
       verifyOnly
     });
@@ -360,6 +360,24 @@ export function createSetupSystem(options = {}) {
     const installStart = Date.now();
     let install = { state: SetupState.ALREADY_ENABLED, lines: ['All required prerequisites are already installed.'] };
     if (allowInstall) install = await installPrerequisites({ host, approved, exec, repairOnly, eigiWanted });
+
+    // The chromoting service only starts after the user turns on remote access
+    // with their Google account and their own PIN. That step stays manual, so
+    // setup opens Google's official page for it and never touches the PIN.
+    const crdService = chromeRemoteDesktopServiceState(host.chromeRemoteDesktop);
+    if (host.chromeRemoteDesktop?.installed && crdService === SetupState.MANUAL_ACTION_REQUIRED) {
+      const opened = await openChromeRemoteDesktopAccess({ exec }).catch(() => false);
+      host.chromeRemoteDesktop.accessPageOpened = opened;
+      install = {
+        ...install,
+        lines: [
+          ...install.lines,
+          opened
+            ? `Chrome Remote Desktop: opened ${CHROME_REMOTE_DESKTOP_ACCESS_URL}. Sign in with Google, click "Turn on" for this PC and choose your own PIN, then run /setup verify.`
+            : `Chrome Remote Desktop: open ${CHROME_REMOTE_DESKTOP_ACCESS_URL}, sign in with Google, click "Turn on" for this PC and choose your own PIN, then run /setup verify.`
+        ]
+      };
+    }
     stages.push({ name: 'INSTALL', state: install.state, lines: install.lines });
     await record({ stage: 'INSTALL', component: 'prerequisites', status: install.state, durationMs: Date.now() - installStart });
 
@@ -626,7 +644,7 @@ export function createSetupSystem(options = {}) {
     if (needsEigi) {
       const eigi = await installEigiDesktop({
         exec,
-        scriptPath: eigiScriptPath || path.resolve('scripts', 'install-eigi-desktop.ps1'),
+        scriptPath: eigiScriptPath || defaultEigiInstallerScript(),
         approved
       }).catch(() => ({ installed: false, state: SetupState.FAILED, reason: 'Eigi Desktop installer failed.' }));
       host.eigiDesktop = eigi;
@@ -644,7 +662,7 @@ export function createSetupSystem(options = {}) {
     if (needsChromeRemoteDesktop) {
       const remote = await installChromeRemoteDesktop({
         exec,
-        scriptPath: chromeRemoteDesktopScriptPath || path.resolve('scripts', 'install-chrome-remote-desktop.ps1'),
+        scriptPath: chromeRemoteDesktopScriptPath || defaultChromeRemoteDesktopScript(),
         approved
       }).catch(() => ({ installed: false, state: SetupState.FAILED, reason: 'Chrome Remote Desktop installer failed.' }));
       host.chromeRemoteDesktop = remote;
@@ -823,6 +841,7 @@ export function buildChecks({ host, claude, codex, desktop, power, daemon = null
     { id: 'keep-awake-power', label: 'Plugged-in sleep disabled', state: power?.state ?? SetupState.UNKNOWN },
     eigiCheck(host, eigiWanted),
     { id: 'chrome-remote-desktop-host', label: 'Chrome Remote Desktop host installed', state: host?.chromeRemoteDesktop?.installed ? SetupState.ENABLED : host?.chromeRemoteDesktop?.state ?? SetupState.UNKNOWN },
+    { id: 'chrome-remote-desktop-service', label: 'Chrome Remote Desktop service running (remote access turned on)', state: chromeRemoteDesktopServiceState(host?.chromeRemoteDesktop) },
     { id: 'online', label: 'Host is online and available', state: host?.internet === true ? SetupState.ENABLED : host?.internet === false ? SetupState.FAILED : SetupState.UNKNOWN },
     { id: 'pairing', label: 'Mobile pairing verified', state: pairingVerified ? SetupState.ENABLED : SetupState.UNKNOWN }
   ];
@@ -865,6 +884,7 @@ export function buildReport({ host, claude, codex, daemon, desktop, power, servi
     `Eigi Desktop: ${host?.eigiDesktop?.installed ? `INSTALLED${host.eigiDesktop.version ? ` (${host.eigiDesktop.version})` : ''}` : !eigiWanted ? 'SKIPPED BY CHOICE' : label(host?.eigiDesktop?.state)}`,
     EIGI_DESKTOP_TIP,
     `Chrome Remote Desktop host: ${host?.chromeRemoteDesktop?.installed ? `INSTALLED${host.chromeRemoteDesktop.version ? ` (${host.chromeRemoteDesktop.version})` : ''}` : label(host?.chromeRemoteDesktop?.state)}`,
+    `Chrome Remote Desktop service: ${host?.chromeRemoteDesktop?.service || 'UNKNOWN'}${chromeRemoteDesktopServiceState(host?.chromeRemoteDesktop) === SetupState.MANUAL_ACTION_REQUIRED ? ` (turn on remote access and set your PIN at ${CHROME_REMOTE_DESKTOP_ACCESS_URL})` : ''}`,
     `Android companion: ${host?.mobileCompanion?.androidInstalled === true ? 'INSTALLED' : host?.mobileCompanion?.storeOpened ? 'PLAY STORE OPENED; APPROVAL REQUIRED ON PHONE' : host?.mobileCompanion?.androidConnected ? 'NOT INSTALLED' : 'NO ADB-AUTHORIZED PHONE DETECTED'}`,
     'iPhone/iPad companion: use https://remotedesktop.google.com/access in the browser.',
     `Plugged-in sleep: ${power?.state === SetupState.ENABLED || power?.state === SetupState.ALREADY_ENABLED ? 'DISABLED' : label(power?.state)}`,

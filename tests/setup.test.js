@@ -575,7 +575,7 @@ test('an unknown component prevents READY', () => {
 
 test('pairing that cannot be proven prevents READY', () => {
   const checks = buildChecks({
-    host: { internet: true, eigiDesktop: { installed: true, state: SetupState.ENABLED }, chromeRemoteDesktop: { installed: true, state: SetupState.ENABLED } },
+    host: { internet: true, eigiDesktop: { installed: true, state: SetupState.ENABLED }, chromeRemoteDesktop: { installed: true, state: SetupState.ENABLED, service: 'RUNNING' } },
     claude: { installed: true, supportedVersion: true, auth: SetupState.ENABLED, capability: SetupState.ENABLED, preference: { state: SetupState.ENABLED }, session: SetupState.ENABLED },
     codex: { installed: true, auth: SetupState.ENABLED, capability: SetupState.ENABLED, daemonAutoStart: SetupState.ENABLED },
     desktop: { appFound: true, allowConnections: SetupState.ENABLED, keepAwake: SetupState.ENABLED },
@@ -914,7 +914,7 @@ test('selecting Claude only skips the Codex desktop settings and daemon', async 
 
 test('a selected but uninstalled provider is skipped, never blocking', () => {
   const checks = buildChecks({
-    host: { internet: true, eigiDesktop: { installed: true, state: SetupState.ENABLED }, chromeRemoteDesktop: { installed: true, state: SetupState.ENABLED } },
+    host: { internet: true, eigiDesktop: { installed: true, state: SetupState.ENABLED }, chromeRemoteDesktop: { installed: true, state: SetupState.ENABLED, service: 'RUNNING' } },
     claude: { installed: false },
     codex: { installed: false },
     desktop: { appFound: false },
@@ -1006,4 +1006,85 @@ test('Eigi Desktop choice: flags, answers and saved preference', async () => {
   assert.equal(resolveEigiChoice(true, { preferences: { eigiDesktop: 'declined' } }), true);
   assert.ok(planFor(['codex', 'claude']).some((line) => /Eigi Desktop/.test(line) && /Codex and Claude models/.test(line)));
   assert.ok(!planFor(['codex', 'claude'], { eigi: false }).some((line) => /Eigi Desktop/.test(line)));
+});
+
+/* ── Chrome Remote Desktop install and service ───────────────────────────── */
+
+const CRD_MISSING_ROUTE = [/^powershell\.exe .*install-chrome-remote-desktop\.ps1 .*VerifyOnly/, { code: 2, stdout: '{"installed":false,"service":"NOT FOUND","state":"DISABLED","reason":"Chrome Remote Desktop host and chromoting service were not found."}' }];
+const CRD_INSTALLED_STOPPED = '{"installed":true,"path":"C:\\\\Program Files (x86)\\\\Google\\\\Chrome Remote Desktop\\\\CurrentVersion\\\\remoting_host.exe","version":"140.0","service":"STOPPED","serviceStartType":"Manual","installerVerified":true,"signatureStatus":"Valid","installerExitCode":0,"state":"ENABLED","reason":null}';
+
+function crdSystem(routes) {
+  const { exec, calls } = createFakeExec([
+    ...routes,
+    ...WINDOWS_ROUTES(), ...CLAUDE_ROUTES(), ...CODEX_ROUTES(), ...DESKTOP_ROUTE(), ...POWER_ROUTES()
+  ]);
+  const system = createSetupSystem({
+    exec, platform: 'win32', arch: 'x64', release: '10.0.22631', nodeVersion: 'v22.0.0',
+    internetProbe: async () => true, launch: async () => ({ pid: 777 }), isProcessAlive: () => true,
+    scriptPath: 'scripts/enable-codex-desktop-remote.ps1', sleep: async () => {}
+  });
+  return { system, calls };
+}
+
+test('setup installs a missing Chrome Remote Desktop host, then opens Google\'s page to turn on access', async () => {
+  const { system, calls } = crdSystem([
+    CRD_MISSING_ROUTE,
+    [/^powershell\.exe .*install-chrome-remote-desktop\.ps1 .*-Install/, { code: 0, stdout: CRD_INSTALLED_STOPPED }],
+    [/^cmd\.exe .*start/, { code: 0 }]
+  ]);
+  const result = await system.runSetup({ approved: true });
+
+  const install = calls.filter((call) => /install-chrome-remote-desktop\.ps1 .*-Install .*-DownloadUrl https:\/\/dl\.google\.com\/edgedl\/chrome-remote-desktop\/chromeremotedesktophost\.msi/.test(call.key));
+  assert.equal(install.length, 1, 'the pinned Google MSI must be installed exactly once');
+  assert.ok(calls.some((call) => call.command === 'cmd.exe' && call.args.includes('https://remotedesktop.google.com/access')));
+
+  const host = result.checks.find((check) => check.id === 'chrome-remote-desktop-host');
+  const service = result.checks.find((check) => check.id === 'chrome-remote-desktop-service');
+  assert.equal(host.state, SetupState.ENABLED);
+  assert.equal(service.state, SetupState.MANUAL_ACTION_REQUIRED, 'a stopped service means the PIN step is still pending');
+  const stage = result.stages.find((item) => item.name === 'INSTALL');
+  assert.ok(stage.lines.some((line) => /Turn on/.test(line) && /PIN/.test(line)));
+});
+
+test('a running chromoting service needs no browser page and verifies as ENABLED', async () => {
+  const { system, calls } = crdSystem([]);
+  const result = await system.runSetup({ approved: true });
+  assert.ok(!calls.some((call) => call.command === 'cmd.exe'));
+  assert.equal(result.checks.find((check) => check.id === 'chrome-remote-desktop-service').state, SetupState.ENABLED);
+});
+
+test('Chrome Remote Desktop: declined UAC is a manual step, and a missing service after install fails', async () => {
+  const { classifyChromeRemoteDesktopResult, chromeRemoteDesktopServiceState } = await import('../src/setup/index.js');
+  const uac = classifyChromeRemoteDesktopResult({ code: 2, stdout: '{"installed":false,"state":"MANUAL_ACTION_REQUIRED","reason":"Windows administrator approval (UAC) was declined."}' }, { installing: true });
+  assert.equal(uac.state, SetupState.MANUAL_ACTION_REQUIRED);
+  assert.match(uac.reason, /UAC/);
+
+  const timeout = classifyChromeRemoteDesktopResult({ code: 124, stdout: '' }, { installing: true });
+  assert.equal(timeout.state, SetupState.UNKNOWN);
+
+  assert.equal(chromeRemoteDesktopServiceState({ installed: true, state: SetupState.ENABLED, service: 'NOT FOUND' }), SetupState.FAILED);
+  assert.equal(chromeRemoteDesktopServiceState({ installed: true, state: SetupState.ENABLED, service: 'STOPPED' }), SetupState.MANUAL_ACTION_REQUIRED);
+  assert.equal(chromeRemoteDesktopServiceState({ installed: true, state: SetupState.ENABLED, service: 'RUNNING' }), SetupState.ENABLED);
+  assert.equal(chromeRemoteDesktopServiceState({ installed: false, state: SetupState.DISABLED, service: 'NOT FOUND' }), SetupState.DISABLED);
+});
+
+test('Chrome Remote Desktop helper enforces TLS 1.2, UAC handling and service registration', async () => {
+  const script = await fs.readFile(new URL('../scripts/install-chrome-remote-desktop.ps1', import.meta.url), 'utf8');
+  assert.match(script, /Tls12/);
+  assert.match(script, /NativeErrorCode -eq 1223/);
+  assert.match(script, /chromoting\) was not registered/);
+  assert.match(script, /Get-AuthenticodeSignature/);
+});
+
+test('bundled helper scripts resolve from the package, not the working directory', async () => {
+  const { defaultChromeRemoteDesktopScript, defaultEigiInstallerScript } = await import('../src/setup/index.js');
+  const previous = process.cwd();
+  process.chdir('/');
+  try {
+    for (const file of [defaultChromeRemoteDesktopScript(), defaultEigiInstallerScript()]) {
+      await fs.access(file);
+    }
+  } finally {
+    process.chdir(previous);
+  }
 });

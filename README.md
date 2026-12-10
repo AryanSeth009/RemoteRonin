@@ -96,7 +96,8 @@ Install Eigi Desktop? [Y/n]:
 Pressing Enter installs it. Answering `n` skips it: verification then reports `Eigi Desktop installed (skipped by choice)` as `DISABLED`, which never blocks the result. Your answer is saved (it is a preference, not a credential), so `/setup repair --yes` and `/setup verify` respect it later. Non-interactive runs use `--eigi` or `--no-eigi`; a bare `--yes` keeps the default and installs it. You can always install it later with `/setup install eigi --yes`.
 
 ```powershell
-.emoteronin.ps1 setup --yes --no-eigi
+.
+emoteronin.ps1 setup --yes --no-eigi
 ```
 
 ### Choosing Codex, Claude, or both
@@ -191,6 +192,8 @@ Only missing prerequisites, and only with your approval:
 
 Already-installed components are skipped. Nothing is upgraded silently.
 
+Chrome Remote Desktop is installed from Google's signed MSI (`https://dl.google.com/edgedl/chrome-remote-desktop/chromeremotedesktophost.msi`). The helper forces TLS 1.2 for the download, requires a valid Authenticode signature from Google, runs the MSI silently behind the normal Windows UAC prompt, and only reports success once both `remoting_host.exe` and the `chromoting` Windows service exist. A declined UAC prompt or a busy Windows Installer is reported as `MANUAL_ACTION_REQUIRED` (run `/setup repair --yes` to retry); any other MSI error is `FAILED` with the path of the installer log. The `chromoting` service only starts after you turn on remote access, so when it is stopped setup opens `https://remotedesktop.google.com/access`, where you sign in with Google, click **Turn on** and choose your own PIN. `/setup verify` reports the service separately: `MANUAL` until that is done, `OK` once it is running.
+
 The Eigi installer URL is fixed to `https://downloads.eigi.ai/desktop/stable/windows-x64/Eigi-Setup-1.4.2-x64.exe`. RemoteRonin downloads it to a unique temporary directory, requires a valid Windows Authenticode signature whose identity mentions Eigi, runs its silent installer, independently detects the installed executable, and removes the temporary installer. A failed signature or failed post-install detection is reported as `FAILED`; it is never treated as success.
 
 The Chrome Remote Desktop MSI is pinned to Google's official download URL and receives the same signature and post-install checks. Windows may show a UAC approval prompt. Google sign-in, host authorization and PIN creation stay on Google's official interface and are never automated or stored.
@@ -251,6 +254,8 @@ REMOTE SETUP VERIFICATION
 [OK] Codex Desktop Keep this PC awake enabled
 [OK] Plugged-in sleep disabled
 [OK] Eigi Desktop installed
+[OK] Chrome Remote Desktop host installed
+[MANUAL] Chrome Remote Desktop service running (remote access turned on)
 [OK] Host is online and available
 [UNKNOWN] Mobile pairing verified
 

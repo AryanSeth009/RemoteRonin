@@ -2,7 +2,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import { SetupState } from './constants.js';
-import { lastLine, safeJson } from './util.js';
+import { lastLine, safeJson, bundledScript } from './util.js';
 
 /**
  * Bridge to scripts/enable-codex-desktop-remote.ps1.
@@ -13,7 +13,7 @@ import { lastLine, safeJson } from './util.js';
  */
 
 export function defaultScriptPath() {
-  return path.resolve('scripts', 'enable-codex-desktop-remote.ps1');
+  return bundledScript('enable-codex-desktop-remote.ps1');
 }
 
 /**

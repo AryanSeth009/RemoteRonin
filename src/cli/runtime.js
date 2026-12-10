@@ -73,7 +73,7 @@ async function installOne(id,tools){
   const current=await inspectChromeRemoteDesktop({exec:invoke});
   if(current.installed)return{ok:true,message:`Chrome Remote Desktop: already installed${current.version?` (${current.version})`:''}`};
   const installed=await installChromeRemoteDesktop({exec:invoke,approved:true});
-  return{ok:installed.installed,message:installed.installed?`Chrome Remote Desktop: installed and verified${installed.version?` (${installed.version})`:''}`:`Chrome Remote Desktop: installation failed (${installed.reason||installed.state})`};
+  return{ok:installed.installed,message:installed.installed?`Chrome Remote Desktop: installed and verified${installed.version?` (${installed.version})`:''}; service ${installed.service}. Run /remote open to turn on remote access and choose your PIN.`:`Chrome Remote Desktop: installation failed (${installed.reason||installed.state})`};
  }
  if(definition.kind==='official-page'){const opened=await run('cmd.exe',['/c','start','','https://remotedesktop.google.com/access'],undefined,10000);return{ok:opened.code===0,message:opened.code===0?'Chrome Remote Desktop official setup opened; complete Google sign-in and choose your own PIN.':`Could not open Chrome Remote Desktop setup: ${opened.stderr||'unknown error'}`};}
  if(definition.kind==='download-page'){const opened=await run('cmd.exe',['/c','start','','https://opencode.ai/docs'],undefined,10000);return{ok:opened.code===0,message:opened.code===0?'OpenCode official download page opened; Windows package-manager installation is not currently automated.':`Could not open OpenCode documentation: ${opened.stderr||'unknown error'}`};}
