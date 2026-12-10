@@ -1,7 +1,7 @@
 {
   "name": "remote-ronin",
   "version": "0.1.0",
-  "description": "Remote developer command center for Windows, built by Aryan Seth",
+  "description": "One agent for Claude, Codex and Chinese models (Eigi Desktop) with full PC control from your phone (Chrome Remote Desktop). Built by Aryan Seth.",
   "type": "module",
   "bin": {
     "remoteronin": "src/cli/runtime.js"

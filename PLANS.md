@@ -26,7 +26,9 @@
 - Windows keep-awake for the plugged-in scheme only, with the previous value recorded for rollback and policy denial reported as `BLOCKED_BY_POLICY`.
 - Bounded-retry process supervision with exponential backoff, identity checks before signalling, and graceful shutdown.
 - Structured NDJSON setup logs with whitelisted fields and credential redaction; read-only verification writes nothing.
-- Optional Eigi Desktop install: `/setup` asks before installing it and explains that Eigi Desktop runs both Codex and Claude models; `--eigi` / `--no-eigi` answer non-interactively, and the saved answer is honoured by verify and repair.
+- Eigi-first `/setup`: Eigi Desktop is the single agent (Claude, Codex and Chinese models) and Chrome Remote Desktop gives full PC control from a phone. Codex CLI and Claude Code are no longer installed or configured; their remote-control automation only runs with `--providers`.
+- Eigi Desktop install prompt (`--eigi` / `--no-eigi`), saved and honoured by verify and repair.
+- Chrome Remote Desktop: TLS 1.2 download, UAC-decline and busy-installer handling, `chromoting` service registration required, separate service-running check, and Google's access page opened when remote access is not yet turned on.
 - Truthful reporting: `UNKNOWN` blocks `READY`, and mobile pairing cannot be claimed from the host.
 
 ## Requires real-device validation

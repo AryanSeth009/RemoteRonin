@@ -964,7 +964,7 @@ test('declining Eigi Desktop skips its install, remembers the answer, and does n
   assert.deepEqual(eigiInstallCalls(calls), [], 'Eigi Desktop must not be installed after the user declined it');
   assert.equal(store.peek().preferences.eigiDesktop, 'declined');
   const install = result.stages.find((stage) => stage.name === 'INSTALL');
-  assert.ok(install.lines.some((line) => /skip/.test(line) && /Codex and Claude models/.test(line)));
+  assert.ok(install.lines.some((line) => /skip/.test(line) && /Claude, Codex and Chinese models/.test(line)));
   const check = result.checks.find((item) => item.id === 'eigi-desktop');
   assert.equal(check.state, SetupState.DISABLED);
   assert.equal(check.blocking, false);
@@ -979,7 +979,7 @@ test('declining Eigi Desktop skips its install, remembers the answer, and does n
   assert.equal(verify.checks.find((item) => item.id === 'eigi-desktop').state, SetupState.DISABLED);
 });
 
-test('accepting Eigi Desktop installs it and tells the user it runs Codex and Claude models', async () => {
+test('accepting Eigi Desktop installs it and tells the user it runs Claude, Codex and Chinese models', async () => {
   const store = memoryStore();
   const { system, calls } = eigiMissingSystem(store);
   const result = await system.runSetup({ approved: true, installEigi: true });
@@ -987,7 +987,7 @@ test('accepting Eigi Desktop installs it and tells the user it runs Codex and Cl
   assert.equal(eigiInstallCalls(calls).length, 1);
   assert.equal(store.peek().preferences.eigiDesktop, 'install');
   const install = result.stages.find((stage) => stage.name === 'INSTALL');
-  assert.ok(install.lines.some((line) => /Eigi Desktop.*installed/.test(line) && /Codex and Claude models/.test(line)));
+  assert.ok(install.lines.some((line) => /Eigi Desktop.*installed/.test(line) && /Claude, Codex and Chinese models/.test(line)));
   assert.equal(result.checks.find((item) => item.id === 'eigi-desktop').state, SetupState.ENABLED);
 });
 
@@ -1004,7 +1004,7 @@ test('Eigi Desktop choice: flags, answers and saved preference', async () => {
   assert.equal(resolveEigiChoice(null, {}), true);
   assert.equal(resolveEigiChoice(null, { preferences: { eigiDesktop: 'declined' } }), false);
   assert.equal(resolveEigiChoice(true, { preferences: { eigiDesktop: 'declined' } }), true);
-  assert.ok(planFor(['codex', 'claude']).some((line) => /Eigi Desktop/.test(line) && /Codex and Claude models/.test(line)));
+  assert.ok(planFor(['codex', 'claude']).some((line) => /Eigi Desktop/.test(line) && /Claude, Codex and Chinese models/.test(line)));
   assert.ok(!planFor(['codex', 'claude'], { eigi: false }).some((line) => /Eigi Desktop/.test(line)));
 });
 
@@ -1087,4 +1087,34 @@ test('bundled helper scripts resolve from the package, not the working directory
   } finally {
     process.chdir(previous);
   }
+});
+
+/* ── Eigi-first setup: no separate Codex/Claude steps by default ────────── */
+
+test('default /setup does not install, configure, or start Codex or Claude', async () => {
+  const { system, calls } = engineSystem();
+  const result = await system.runSetup({ approved: true, providers: [] });
+  const providerCalls = calls.filter((call) => (
+    /^(claude|codex)\b/.test(call.key) ||
+    /enable-codex-desktop-remote/.test(call.key) ||
+    /@openai\/codex|@anthropic-ai\/claude-code/.test(call.key)
+  ));
+  assert.deepEqual(providerCalls.map((call) => call.key), []);
+  for (const name of ['AUTH_CHECK', 'CLAUDE_CONFIGURATION', 'CODEX_CONFIGURATION', 'DESKTOP_SETTINGS', 'START_SERVICES']) {
+    assert.equal(result.stages.find((stage) => stage.name === name).skipped, true, `${name} must be skipped`);
+  }
+  assert.ok(!result.checks.some((check) => /^(claude|codex)-/.test(check.id)));
+  assert.ok(result.checks.some((check) => check.id === 'eigi-desktop'));
+  assert.ok(result.checks.some((check) => check.id === 'chrome-remote-desktop-service'));
+  assert.ok(!result.report.lines.some((line) => /^(Codex|Claude) remote control/.test(line)));
+
+  const verify = await system.runVerify({ providers: [] });
+  assert.ok(!verify.checks.some((check) => /^(claude|codex)-|desktop-found|allow-connections|keep-awake-app/.test(check.id)));
+});
+
+test('the CLI defaults to the Eigi-first plan and only adds provider steps on request', async () => {
+  const { planFor, setupPlan } = await import('../src/cli/setup-commands.js');
+  assert.ok(!setupPlan.some((line) => /Claude CLI|Codex daemon|Codex Desktop/.test(line)));
+  assert.ok(planFor([]).some((line) => /Claude, Codex and Chinese models/.test(line)));
+  assert.ok(planFor(['codex']).some((line) => /Codex daemon/.test(line)));
 });

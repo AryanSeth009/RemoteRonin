@@ -4,7 +4,7 @@ import { safeJson, bundledScript } from './util.js';
 export const EIGI_DESKTOP_URL = 'https://downloads.eigi.ai/desktop/stable/windows-x64/Eigi-Setup-1.4.2-x64.exe';
 
 /** Shown wherever Eigi Desktop is offered, so the choice is an informed one. */
-export const EIGI_DESKTOP_TIP = 'In Eigi Desktop you can use both Codex and Claude models.';
+export const EIGI_DESKTOP_TIP = 'In Eigi Desktop you can use Claude, Codex and Chinese models in a single agent.';
 
 export function defaultEigiInstallerScript() {
   return bundledScript('install-eigi-desktop.ps1');
