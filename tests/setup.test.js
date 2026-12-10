@@ -1225,3 +1225,30 @@ test('the /setup menu offers the Eigi agent, remote connection, and everything',
   assert.ok(!planFor([], { scope: 'remote' }).some((line) => /Eigi Desktop/.test(line)));
   assert.ok(planFor([], { scope: 'all' }).some((line) => /Eigi Desktop/.test(line)));
 });
+
+/* ── /setup inside the interactive shell ─────────────────────────────────── */
+
+test('/setup in the shell asks through the shell prompt and leaves stdin running', async () => {
+  const { createSetupCommands } = await import('../src/cli/setup-commands.js');
+  const runs = [];
+  const commands = createSetupCommands({
+    out: (title, lines, ok, data) => ({ title, lines, ok, data }),
+    item: (level, message) => ({ level, message }),
+    createSystem: () => ({
+      runSetup: async (options) => { runs.push(options); return { stages: [], exitCode: EXIT_CODE.READY, report: { lines: ['done'] } }; }
+    })
+  });
+  const answers = ['1', 'y'];
+  const asked = [];
+  const ask = async (question) => { asked.push(question); return answers.shift(); };
+  const original = console.log;
+  console.log = () => {};
+  try {
+    await commands.setupHandler([], { ask });
+  } finally {
+    console.log = original;
+  }
+  assert.equal(asked.length, 2, 'menu choice, then Continue?');
+  assert.equal(runs[0].scope, 'eigi');
+  assert.equal(runs[0].approved, true);
+});

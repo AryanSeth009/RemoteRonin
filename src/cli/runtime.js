@@ -341,7 +341,10 @@ async function modernInteractive(){
  const prompt=()=>rl.question(`${C.green}ronin@aryan:~$ ${C.reset}`,async raw=>{
   if(raw.trim()==='/exit'||raw.trim()==='exit'){rl.close();return;}
   if(raw.trim()==='/clear'||raw.trim()==='clear'){await renderBanner();prompt();return;}
-  try{const result=await execute(parseInput(raw));print(result);if(result.data?.setupWizard)await setupWizard(rl);}catch(error){print(out('PARSE ERROR',[item('ERROR',error.message)],false));}
+  // Commands that ask questions reuse this prompt, so the session stays open afterwards.
+  const ask=(question)=>new Promise(resolve=>rl.question(question,answer=>resolve(answer)));
+  try{const result=await execute(parseInput(raw),{ask});print(result);if(result.data?.setupWizard)await setupWizard(rl);}catch(error){print(out('PARSE ERROR',[item('ERROR',error.message)],false));}
+  if(process.stdin.isPaused())process.stdin.resume();
   prompt();
  });
  rl.on('SIGINT',()=>rl.close());

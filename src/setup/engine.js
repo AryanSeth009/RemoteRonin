@@ -362,7 +362,7 @@ export function createSetupSystem(options = {}) {
       await record({ stage: 'APPROVAL', component: 'pipeline', status: SetupState.MANUAL_ACTION_REQUIRED, category: 'approval-required' });
       return finish({ stages, log, startedAt, mode, loginLaunched, pairingVerified, host });
     }
-    stages.push(approvalStage(true));
+    stages.push(approvalStage(true, null, parts));
 
     // The Eigi Desktop answer is a preference, not a secret, so it is saved for
     // later verify and repair runs.
@@ -625,12 +625,17 @@ export function createSetupSystem(options = {}) {
     return finish({ stages, log, startedAt, mode, loginLaunched, pairingVerified, host, checks, verdict, report });
   }
 
-  function approvalStage(approvedFlag, reason = null) {
+  function approvalStage(approvedFlag, reason = null, parts = scopeParts('all')) {
+    const what = parts.scope === 'eigi'
+      ? 'installing the Eigi agent and any missing prerequisites.'
+      : parts.scope === 'remote'
+        ? 'installing Chrome Remote Desktop, setting up your phone, and keeping this PC awake while plugged in.'
+        : 'installing the Eigi agent and Chrome Remote Desktop, setting up your phone, and keeping this PC awake while plugged in.';
     return {
       name: 'APPROVAL',
       state: approvedFlag ? SetupState.ENABLED : SetupState.MANUAL_ACTION_REQUIRED,
       lines: approvedFlag
-        ? ['Approved: installing prerequisites, configuring provider remote control, and changing the plugged-in keep-awake setting.']
+        ? [`Approved: ${what}`]
         : [reason || 'No system changes were made because approval was not granted.']
     };
   }

@@ -132,9 +132,20 @@ export function createSetupCommands({ dataDir, getDataDir, out, item, rawLine = 
     return { ok: ready, exitCode: result.exitCode, lines, result };
   }
 
-  async function confirmSetup({ eigi = null, providers = [], scope = null } = {}) {
+  /**
+   * Ask questions on the terminal. Inside the interactive shell the shell's own
+   * prompt is reused: opening and closing a second reader on stdin pauses it,
+   * which ended the RemoteRonin session right after setup.
+   */
+  function openAsker(shared) {
+    if (typeof shared === 'function') return { ask: shared, close: () => {} };
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    const ask = (question) => new Promise((resolve) => rl.question(question, resolve));
+    return { ask: (question) => new Promise((resolve) => rl.question(question, resolve)), close: () => rl.close() };
+  }
+
+  async function confirmSetup({ eigi = null, providers = [], scope = null, ask: shared = null } = {}) {
+    const asker = openAsker(shared);
+    const ask = asker.ask;
     const picked = providers;
 
     // Without `/setup eigi|remote|all`, ask what to set up first.
@@ -164,18 +175,18 @@ export function createSetupCommands({ dataDir, getDataDir, out, item, rawLine = 
     if (chosen === 'all') console.log(`  • Eigi Desktop: ${installEigi ? 'install if missing' : 'skip'}`);
 
     const answer = await ask('\nContinue? [y/N]: ');
-    rl.close();
+    asker.close();
     return { approved: /^(y|yes)$/i.test(String(answer || '').trim()), providers: picked, installEigi, scope: chosen };
   }
 
-  async function confirmUndo(planned) {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    const ask = (question) => new Promise((resolve) => rl.question(question, resolve));
+  async function confirmUndo(planned, shared = null) {
+    const asker = openAsker(shared);
+    const ask = asker.ask;
     console.log('\nUNDO WILL MAKE THESE CHANGES');
     for (const line of planned) console.log(`  • ${line}`);
     console.log('  • Node.js and Git are kept.');
     const answer = await ask('\nContinue? [y/N]: ');
-    rl.close();
+    asker.close();
     return /^(y|yes)$/i.test(String(answer || '').trim());
   }
 
@@ -212,8 +223,8 @@ export function createSetupCommands({ dataDir, getDataDir, out, item, rawLine = 
         return out('SETUP UNDO', preview.steps.map((step) => item('OK', step.detail)), true, { exitCode: EXIT_CODE.READY });
       }
       let granted = approved;
-      if (!granted && process.stdin.isTTY && !options.noPrompt) {
-        granted = await confirmUndo(preview.planned);
+      if (!granted && (process.stdin.isTTY || typeof options.ask === 'function') && !options.noPrompt) {
+        granted = await confirmUndo(preview.planned, options.ask);
       }
       if (!granted) {
         return out('UNDO APPROVAL REQUIRED', [
@@ -246,8 +257,8 @@ export function createSetupCommands({ dataDir, getDataDir, out, item, rawLine = 
     let scope = ['eigi', 'remote', 'all'].includes(sub) ? sub : null;
     let granted = approved;
     if (!granted) {
-      if (process.stdin.isTTY && !options.noPrompt) {
-        const confirmation = await confirmSetup({ eigi: installEigi, providers: providers ?? [], scope: repairOnly ? 'all' : scope });
+      if ((process.stdin.isTTY || typeof options.ask === 'function') && !options.noPrompt) {
+        const confirmation = await confirmSetup({ eigi: installEigi, providers: providers ?? [], scope: repairOnly ? 'all' : scope, ask: options.ask });
         granted = confirmation.approved;
         providers = providers ?? confirmation.providers;
         installEigi = confirmation.installEigi;
@@ -278,8 +289,9 @@ export function createSetupCommands({ dataDir, getDataDir, out, item, rawLine = 
     });
     const lines = [];
     for (const stage of result.stages) {
-      const level = stage.skipped ? 'INFO' : LEVEL_FOR_STATE(stage.state);
-      lines.push(item(level, stage.skipped ? `${stage.name} (skipped)` : stage.name));
+      // Skipped stages are noise, and the final report is printed once below.
+      if (stage.skipped || stage.name === 'FINAL_REPORT') continue;
+      lines.push(item(LEVEL_FOR_STATE(stage.state), stage.name));
       for (const line of stage.lines) if (line) lines.push(item('INFO', `  ${line}`));
     }
     lines.push(item('INFO', ''));
