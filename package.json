@@ -11,6 +11,7 @@
     "config",
     "scripts",
     "remoteronin.ps1",
+    "install.ps1",
     "setup.ps1",
     "start.cmd",
     "README.md"

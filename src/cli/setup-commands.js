@@ -134,6 +134,17 @@ export function createSetupCommands({ dataDir, getDataDir, out, item, rawLine = 
     return { approved: /^(y|yes)$/i.test(String(answer || '').trim()), providers: picked, installEigi };
   }
 
+  async function confirmUndo(planned) {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    const ask = (question) => new Promise((resolve) => rl.question(question, resolve));
+    console.log('\nUNDO WILL MAKE THESE CHANGES');
+    for (const line of planned) console.log(`  • ${line}`);
+    console.log('  • Node.js and Git are kept.');
+    const answer = await ask('\nContinue? [y/N]: ');
+    rl.close();
+    return /^(y|yes)$/i.test(String(answer || '').trim());
+  }
+
   async function setupHandler(args, options = {}) {
     const flags = new Set(args.filter((value) => value.startsWith('--')));
     const sub = (args[0] || '').toLowerCase();
@@ -156,6 +167,29 @@ export function createSetupCommands({ dataDir, getDataDir, out, item, rawLine = 
         readOnly: true,
         verification: result
       });
+    }
+
+    if (sub === 'undo') {
+      const options_ = { keepEigi: flags.has('--keep-eigi'), keepRemoteDesktop: flags.has('--keep-remote-desktop') };
+      const system = setupSystem();
+      const preview = await system.runUndo({ ...options_, approved: false });
+      if (!preview.planned.length) {
+        return out('SETUP UNDO', preview.steps.map((step) => item('OK', step.detail)), true, { exitCode: EXIT_CODE.READY });
+      }
+      let granted = approved;
+      if (!granted && process.stdin.isTTY && !options.noPrompt) {
+        granted = await confirmUndo(preview.planned);
+      }
+      if (!granted) {
+        return out('UNDO APPROVAL REQUIRED', [
+          ...preview.planned.map((line) => item('WARN', line)),
+          item('INFO', 'Nothing was changed. Run /setup undo --yes to approve. Add --keep-eigi or --keep-remote-desktop to keep an app.')
+        ], false, { exitCode: EXIT_CODE.MANUAL_ACTION_REQUIRED });
+      }
+      const result = await system.runUndo({ ...options_, approved: true });
+      const lines = result.steps.map((step) => item(LEVEL_FOR_STATE(step.state) === 'INFO' ? 'OK' : LEVEL_FOR_STATE(step.state), `${step.name}: ${step.detail || step.state}`));
+      lines.push(item('INFO', 'Node.js and Git are kept: RemoteRonin needs Node.js to run, and other projects may use both.'));
+      return out('SETUP UNDO', lines, result.exitCode === EXIT_CODE.READY, { exitCode: result.exitCode, undo: result });
     }
 
     if (sub === 'install') {

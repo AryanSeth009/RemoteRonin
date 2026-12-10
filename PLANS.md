@@ -31,6 +31,10 @@
 - Chrome Remote Desktop: TLS 1.2 download, UAC-decline and busy-installer handling, `chromoting` service registration required, separate service-running check, and Google's access page opened when remote access is not yet turned on.
 - Truthful reporting: `UNKNOWN` blocks `READY`, and mobile pairing cannot be claimed from the host.
 
+- One-line installer (`install.ps1`, `irm … | iex`) that downloads into `%LOCALAPPDATA%\Programs\RemoteRonin` and starts setup.
+- `/setup undo` restores the recorded sleep value and removes only the apps setup installed, after approval.
+- GitHub Actions CI on Windows and Ubuntu (Node 20 and 22) plus a PowerShell parse check.
+
 ## Requires real-device validation
 
 - Chrome Remote Desktop authentication, user PIN setup, and phone connection on a separate network.

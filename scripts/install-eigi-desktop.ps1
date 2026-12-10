@@ -2,6 +2,7 @@
 param(
   [switch]$Install,
   [switch]$VerifyOnly,
+  [switch]$Uninstall,
   [string]$DownloadUrl = 'https://downloads.eigi.ai/desktop/stable/windows-x64/Eigi-Setup-1.4.2-x64.exe'
 )
 
@@ -70,6 +71,86 @@ function Write-ResultAndExit {
   param([int]$Code)
   $script:Result | ConvertTo-Json -Compress
   exit $Code
+}
+
+# ── Uninstall (used by /setup undo) ───────────────────────────────────────
+function Test-UacDeclined {
+  param($ErrorRecord)
+  $ex = $ErrorRecord.Exception
+  foreach ($candidate in @($ex, $ex.InnerException)) {
+    if ($candidate -is [System.ComponentModel.Win32Exception] -and $candidate.NativeErrorCode -eq 1223) { return $true }
+  }
+  return ($ex.Message -match '(?i)cancel')
+}
+
+function Find-UninstallEntry {
+  param([string]$NamePattern)
+  foreach ($root in @(
+      'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+      'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+      'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    )) {
+    foreach ($entry in @(Get-ItemProperty -Path $root -ErrorAction SilentlyContinue)) {
+      if ($entry.DisplayName -match $NamePattern) { return $entry }
+    }
+  }
+  return $null
+}
+
+function Write-UninstallResult {
+  param([string]$State, [bool]$Removed, [string]$Reason, [int]$Code)
+  [ordered]@{ removed = $Removed; state = $State; reason = $Reason } | ConvertTo-Json -Compress
+  exit $Code
+}
+
+# Runs the product's own uninstaller. Machine-wide products need Windows UAC approval.
+function Invoke-ProductUninstall {
+  param($Entry, [string]$DisplayName)
+  $machineWide = ([string]$Entry.PSPath) -match 'HKEY_LOCAL_MACHINE'
+  $command = if ($Entry.QuietUninstallString) { [string]$Entry.QuietUninstallString } else { [string]$Entry.UninstallString }
+  if (-not $command) { Write-UninstallResult 'MANUAL_ACTION_REQUIRED' $false "$DisplayName has no uninstaller entry. Remove it from Settings > Apps." 2 }
+
+  if ($command -match '(?i)msiexec' -or $Entry.WindowsInstaller -eq 1) {
+    $file = 'msiexec.exe'
+    $arguments = @('/x', [string]$Entry.PSChildName, '/qn', '/norestart')
+  } else {
+    if ($command -match '^\s*"([^"]+)"\s*(.*)$') { $file = $Matches[1]; $rest = $Matches[2] }
+    else { $parts = $command -split '\s+', 2; $file = $parts[0]; $rest = if ($parts.Count -gt 1) { $parts[1] } else { '' } }
+    # NSIS / electron-builder uninstallers are silent with /S.
+    if (-not $Entry.QuietUninstallString -and $rest -notmatch '(?i)(^|\s)/S(\s|$)') { $rest = ($rest + ' /S').Trim() }
+    $arguments = $rest
+  }
+
+  try {
+    $start = @{ FilePath = $file; Wait = $true; PassThru = $true; WindowStyle = 'Hidden' }
+    if ($arguments) { $start.ArgumentList = $arguments }
+    if ($machineWide) { $start.Verb = 'RunAs' }
+    $process = Start-Process @start
+  } catch {
+    if (Test-UacDeclined $_) {
+      Write-UninstallResult 'MANUAL_ACTION_REQUIRED' $false 'Windows administrator approval (UAC) was declined. Run /setup undo again and approve the prompt.' 2
+    }
+    Write-UninstallResult 'FAILED' $false ("{0} uninstaller could not start: {1}" -f $DisplayName, $_.Exception.Message) 1
+  }
+  if ($process.ExitCode -notin @(0, 1605, 3010)) {
+    Write-UninstallResult 'FAILED' $false ("{0} uninstaller exited with code {1}." -f $DisplayName, $process.ExitCode) 1
+  }
+}
+
+if ($Uninstall) {
+  $entry = Find-UninstallEntry '(?i)^Eigi(?:\.ai)?(?:\s+Desktop)?(?:\s|$)'
+  if (-not $entry) {
+    if (Find-EigiDesktop) { Write-UninstallResult 'MANUAL_ACTION_REQUIRED' $false 'Eigi Desktop has no uninstaller entry. Remove it from Settings > Apps.' 2 }
+    Write-UninstallResult 'ALREADY_ENABLED' $false 'Eigi Desktop is not installed.' 0
+  }
+  Invoke-ProductUninstall -Entry $entry -DisplayName 'Eigi Desktop'
+  for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    if (-not (Find-EigiDesktop) -and -not (Find-UninstallEntry '(?i)^Eigi(?:\.ai)?(?:\s+Desktop)?(?:\s|$)')) {
+      Write-UninstallResult 'ENABLED' $true $null 0
+    }
+    Start-Sleep -Milliseconds 500
+  }
+  Write-UninstallResult 'FAILED' $false 'The Eigi Desktop uninstaller finished, but the application is still present.' 1
 }
 
 try {

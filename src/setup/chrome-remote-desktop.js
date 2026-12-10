@@ -1,5 +1,5 @@
 import { SetupState } from './constants.js';
-import { safeJson, bundledScript } from './util.js';
+import { safeJson, bundledScript, classifyUninstallResult } from './util.js';
 
 export const CHROME_REMOTE_DESKTOP_MSI_URL = 'https://dl.google.com/edgedl/chrome-remote-desktop/chromeremotedesktophost.msi';
 
@@ -118,4 +118,15 @@ export async function installChromeRemoteDesktop({ exec, scriptPath = defaultChr
 export async function openChromeRemoteDesktopAccess({ exec }) {
   const opened = await exec('cmd.exe', ['/d', '/c', 'start', '', CHROME_REMOTE_DESKTOP_ACCESS_URL], { timeout: 15000 });
   return opened.code === 0;
+}
+
+/** Remove Chrome Remote Desktop with its own uninstaller. Only `/setup undo` calls this, after approval. */
+export async function uninstallChromeRemoteDesktop({ exec, scriptPath = defaultChromeRemoteDesktopScript(), approved = false } = {}) {
+  if (typeof exec !== 'function') throw new Error('uninstallChromeRemoteDesktop requires an exec function.');
+  if (!approved) return { removed: false, state: SetupState.MANUAL_ACTION_REQUIRED, reason: 'Chrome Remote Desktop removal requires explicit approval.' };
+  const result = await exec('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', scriptPath, '-Uninstall'
+  ], { timeout: 600000 });
+  return classifyUninstallResult(result, 'Chrome Remote Desktop');
 }

@@ -1,5 +1,5 @@
 import { SetupState } from './constants.js';
-import { safeJson, bundledScript } from './util.js';
+import { safeJson, bundledScript, classifyUninstallResult } from './util.js';
 
 export const EIGI_DESKTOP_URL = 'https://downloads.eigi.ai/desktop/stable/windows-x64/Eigi-Setup-1.4.2-x64.exe';
 
@@ -68,4 +68,15 @@ export async function installEigiDesktop({ exec, scriptPath = defaultEigiInstall
     '-File', scriptPath, '-Install', '-DownloadUrl', EIGI_DESKTOP_URL
   ], { timeout: 900000 });
   return classifyEigiResult(result, { installing: true });
+}
+
+/** Remove Eigi Desktop with its own uninstaller. Only `/setup undo` calls this, after approval. */
+export async function uninstallEigiDesktop({ exec, scriptPath = defaultEigiInstallerScript(), approved = false } = {}) {
+  if (typeof exec !== 'function') throw new Error('uninstallEigiDesktop requires an exec function.');
+  if (!approved) return { removed: false, state: SetupState.MANUAL_ACTION_REQUIRED, reason: 'Eigi Desktop removal requires explicit approval.' };
+  const result = await exec('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', scriptPath, '-Uninstall'
+  ], { timeout: 600000 });
+  return classifyUninstallResult(result, 'Eigi Desktop');
 }

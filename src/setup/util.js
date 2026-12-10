@@ -69,3 +69,20 @@ export function triState(value) {
   if (value === false) return false;
   return null;
 }
+
+/**
+ * Read the JSON a helper script prints for `-Uninstall`. `removed` is true only
+ * when the helper re-checked and the product is gone.
+ */
+export function classifyUninstallResult(result, name) {
+  const payload = safeJson(result?.stdout);
+  const known = new Set(['ENABLED', 'ALREADY_ENABLED', 'MANUAL_ACTION_REQUIRED', 'FAILED']);
+  if (payload && known.has(payload.state)) {
+    return { removed: payload.removed === true, state: payload.state, reason: payload.reason || null };
+  }
+  return {
+    removed: false,
+    state: result?.code === 124 ? 'UNKNOWN' : 'FAILED',
+    reason: result?.code === 124 ? `${name} uninstall timed out.` : `${name} uninstall could not be verified.`
+  };
+}
