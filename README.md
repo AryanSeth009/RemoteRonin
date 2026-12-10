@@ -9,7 +9,7 @@
 [![CI](https://github.com/AryanSeth009/RemoteRonin/actions/workflows/ci.yml/badge.svg)](https://github.com/AryanSeth009/RemoteRonin/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/AryanSeth009/RemoteRonin)
 [![Agent](https://img.shields.io/badge/agent-Eigi%20Desktop-E11D48?style=flat-square)](#-why-remoteronin)
-[![Models](https://img.shields.io/badge/models-Claude%20%C2%B7%20Codex%20%C2%B7%20Chinese%20models-7C3AED?style=flat-square)](#-why-remoteronin)
+[![Models](https://img.shields.io/badge/models-Claude%20%C2%B7%20Codex%20%C2%B7%20Kimi%20%C2%B7%20GLM-7C3AED?style=flat-square)](#-why-remoteronin)
 [![Phone control](https://img.shields.io/badge/phone-Android%20%C2%B7%20iPhone%20%C2%B7%20iPad-16A34A?style=flat-square)](#4-connect-from-your-phone)
 [![Node](https://img.shields.io/badge/node-%E2%89%A5%2020-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org)
 [![Core dependencies](https://img.shields.io/badge/core%20dependencies-0-FFCA28?style=flat-square)](#-how-it-works)
@@ -37,7 +37,7 @@ irm https://raw.githubusercontent.com/AryanSeth009/RemoteRonin/main/install.ps1 
 
 AI coding agents are most useful when they can keep working while you are away from your desk. Today that usually means juggling separate CLIs, separate logins, a remote-desktop tool, and a PC that falls asleep the moment you leave. RemoteRonin removes all of that:
 
-- **One agent instead of many.** Eigi Desktop runs Claude, Codex and Chinese models in a single agent, so you pick the model per task instead of switching tools.
+- **One agent instead of many.** Eigi Desktop runs Claude, Codex and Chinese models such as Kimi (Moonshot) and GLM (Z.AI) in a single agent, alongside providers like Gemini, xAI (Grok), OpenAI, OpenRouter, Fireworks and Ollama Cloud. You pick the model per task instead of switching tools.
 - **Your phone becomes the controller.** Chrome Remote Desktop gives you the whole Windows desktop on Android, iPhone or iPad, not a cut-down chat view.
 - **One command, honest results.** `/setup` installs and checks everything, and tells you plainly what is done and what still needs you.
 - **Safe by default.** Nothing is installed or changed without your approval, every step can be undone with `/setup undo`, and no password, PIN or token is ever read.
@@ -48,7 +48,7 @@ RemoteRonin turns a Windows PC into an AI workstation you can drive from anywher
 
 | | |
 |---|---|
-| 🤖 **One agent, every model** | Installs **Eigi Desktop**, where you can use **Claude, Codex and Chinese models in a single agent**. No separate Claude Code or Codex CLI setup. |
+| 🤖 **One agent, every model** | Installs **Eigi Desktop**, where you can use **Claude, Codex and Chinese models like Kimi and GLM in a single agent**. No separate Claude Code or Codex CLI setup. |
 | 📱 **Your phone is the remote** | Installs Google's official **Chrome Remote Desktop** host and points your Android phone, iPhone or iPad at it. |
 | 🖥️ **Full PC control** | From the phone you see and control the whole desktop: Eigi, your editor, your browser, everything. |
 | 🔋 **Always reachable** | Turns off sleep while the PC is plugged in, so it is there when you connect. |
@@ -107,13 +107,13 @@ That single command checks Windows, PowerShell, Node.js, npm, Git and winget, th
 
 ```text
 INSTALL EIGI DESKTOP?
-  In Eigi Desktop you can use Claude, Codex and Chinese models in a single agent.
+  In Eigi Desktop you can use Claude, Codex and Chinese models like Kimi (Moonshot) and GLM (Z.AI) in a single agent.
   If it is already installed, nothing is downloaded.
 Install Eigi Desktop? [Y/n]:
 
 SETUP WILL MAKE THESE CHANGES
   • Check Windows, PowerShell, Node.js, npm, Git and winget, and install missing prerequisites through the Windows Package Manager (winget).
-  • Download Eigi Desktop 1.4.2 from downloads.eigi.ai, verify its Windows signature, install it silently, and confirm the application is present. In Eigi Desktop you can use Claude, Codex and Chinese models in a single agent.
+  • Download Eigi Desktop 1.4.2 from downloads.eigi.ai, verify its Windows signature, install it silently, and confirm the application is present. In Eigi Desktop you can use Claude, Codex and Chinese models like Kimi (Moonshot) and GLM (Z.AI) in a single agent.
   • Download Google's signed Chrome Remote Desktop Windows MSI, install it with Windows approval, verify the host and its service, and open Google's page to turn on remote access.
   • If one ADB-authorized Android phone is connected, open its official Chrome Remote Desktop Play Store page; iPhone and iPad use official web access.
   • Disable plugged-in sleep so this PC stays reachable, recording the previous value for rollback.
