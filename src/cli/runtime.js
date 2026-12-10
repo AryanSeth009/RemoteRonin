@@ -238,6 +238,30 @@ function artworkLines(columns,availableRows,colorEnabled){
  if(targetRows<10||targetColumns<4)return[];
  return scaledPortrait(targetRows,targetColumns).map(line=>centerLine(line,columns));
 }
+// Shortcuts shown on the start screen so a new user knows what to type first.
+export const quickCommands=Object.freeze([
+ ['/setup','Set up everything at once'],
+ ['/setup verify','Check all, change nothing'],
+ ['/setup repair --yes','Retry only failed parts'],
+ ['/remote open','Turn on phone access'],
+ ['/mobile','Set up your phone'],
+ ['/status','PC and remote status'],
+ ['/tools','Show installed tools'],
+ ['/help','Every command']
+]);
+function quickCommandLines(columns,maxLines,color){
+ if(maxLines<2)return[];
+ const name=color?C.green:'',text=color?C.white:'',gold=color?C.gold+C.bold:'',reset=color?C.reset:'';
+ const cell=([command,description])=>name+command.padEnd(21)+reset+text+description.padEnd(26)+reset;
+ const plain=([command,description])=>command.padEnd(21)+description.padEnd(26);
+ const twoColumns=columns>=98;
+ const rows=[];
+ if(twoColumns){for(let index=0;index<quickCommands.length;index+=2){const pair=quickCommands.slice(index,index+2);rows.push({value:pair.map(cell).join('  '),width:pair.map(plain).join('  ').trimEnd().length});}}
+ else for(const entry of quickCommands)rows.push({value:cell(entry),width:plain(entry).trimEnd().length});
+ const fitting=rows.filter(row=>row.width<=columns).slice(0,maxLines-1);
+ if(!fitting.length)return[];
+ return[gold+'QUICK COMMANDS'+reset,...fitting.map(row=>row.value.replace(/\s+(\x1b\[0m)?$/,'$1'))];
+}
 export function startupLines({columns=100,rows=40,tools=[],showArtwork=true,color=true}={}){
  const width=Math.max(30,Math.min(columns,100)),inner=width-2,leftPad=' '.repeat(Math.max(0,Math.floor((columns-width)/2)));
  const gold=color?C.gold:'',muted=color?C.muted:'',bold=color?C.bold:'',reset=color?C.reset:'';
@@ -246,7 +270,9 @@ export function startupLines({columns=100,rows=40,tools=[],showArtwork=true,colo
  const tight=rows<36;
  const gap=()=>{if(!tight)lines.push('');};
  const clip=(text)=>columns>2?text.slice(0,columns):text;
- const availableRows=rows-(tight?9:14)-tools.length-1;
+ const baseRows=(tight?9:14)+tools.length+1;
+ const commands=quickCommandLines(columns,Math.max(0,rows-baseRows-(tight?0:1)),color);
+ const availableRows=rows-baseRows-commands.length-(commands.length&&!tight?1:0);
  gap();
  if(showArtwork!==false)lines.push(...artworkLines(columns,availableRows,color));
  gap();
@@ -255,7 +281,8 @@ export function startupLines({columns=100,rows=40,tools=[],showArtwork=true,colo
  lines.push(gold+bold+'AVAILABLE TOOLS'+reset);
  for(const tool of tools)lines.push((color?(tool.healthy?C.green:C.gray):'')+clip((tool.installed?'[+]':'[-]')+' '+tool.name.padEnd(18)+' '+(tool.installed?tool.version:'NOT FOUND'))+reset);
  gap();
- lines.push(muted+clip('Real host detection / No simulated data / Type /help')+reset);
+ if(commands.length){gap();lines.push(...commands);}
+ lines.push(muted+clip('Real host detection / No simulated data / Type /help for every command')+reset);
  gap();
  return lines;
 }
