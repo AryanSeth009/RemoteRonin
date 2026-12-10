@@ -357,6 +357,10 @@ try {
     $script:Payload.reason = 'Codex Desktop window not found.'
   } else {
     $script:Payload.appFound = $true
+    # Bring the window forward through UI Automation so Invoke is not sent to an
+    # occluded window (no coordinates, no synthetic input).
+    try { $window.SetFocus() } catch { }
+    Start-Sleep -Milliseconds 400
     if (Open-ControlThisPc -Window $window) {
       $script:Payload.settingsOpened = $true
 

@@ -16,6 +16,9 @@ import { detectHost, probeInternet, summariseHost } from './preflight.js';
 import { inspectClaude } from './claude.js';
 import { inspectCodex, startCodexDaemon } from './codex.js';
 import { configureCodexDesktop } from './codex-desktop.js';
+import { inspectEigiDesktop, installEigiDesktop } from './eigi.js';
+import { inspectChromeRemoteDesktop, installChromeRemoteDesktop } from './chrome-remote-desktop.js';
+import { prepareMobileCompanion } from './mobile.js';
 import { configureKeepAwake, readAcStandbySeconds } from './power.js';
 import { launchDetached } from './supervisor.js';
 import { sleepDefault } from './util.js';
@@ -127,6 +130,8 @@ export function createSetupSystem(options = {}) {
     stateStore = null,
     logFile = null,
     scriptPath = null,
+    eigiScriptPath = null,
+    chromeRemoteDesktopScriptPath = null,
     enableDesktop = true
   } = options;
 
@@ -138,7 +143,18 @@ export function createSetupSystem(options = {}) {
   }
 
   async function preflight() {
-    return detectHost(hostDeps);
+    const host = await detectHost(hostDeps);
+    host.eigiDesktop = await inspectEigiDesktop({
+      exec,
+      scriptPath: eigiScriptPath || path.resolve('scripts', 'install-eigi-desktop.ps1')
+    }).catch(() => ({ installed: false, state: SetupState.UNKNOWN, reason: 'Eigi Desktop detection failed.' }));
+    host.chromeRemoteDesktop = await inspectChromeRemoteDesktop({
+      exec,
+      scriptPath: chromeRemoteDesktopScriptPath || path.resolve('scripts', 'install-chrome-remote-desktop.ps1')
+    }).catch(() => ({ installed: false, state: SetupState.UNKNOWN, reason: 'Chrome Remote Desktop detection failed.' }));
+    host.mobileCompanion = await prepareMobileCompanion({ exec, approved: false, openStore: false })
+      .catch(() => ({ state: SetupState.UNKNOWN, androidConnected: false, androidInstalled: null, storeOpened: false, reason: 'Mobile companion detection failed.' }));
+    return host;
   }
 
   /**
@@ -291,6 +307,9 @@ export function createSetupSystem(options = {}) {
         `Internet: ${host.internet === true ? 'ONLINE' : host.internet === false ? 'OFFLINE' : 'UNKNOWN'}`,
         `Codex CLI: ${host.codexCli.installed ? host.codexCli.version || 'INSTALLED' : 'NOT FOUND'} · Codex Desktop: ${host.codexDesktop.installed ? (host.codexDesktop.running ? 'RUNNING' : 'INSTALLED') : 'NOT FOUND'}`,
         `Claude Code: ${host.claudeCode.installed ? host.claudeCode.version || 'INSTALLED' : 'NOT FOUND'}`,
+        `Eigi Desktop: ${host.eigiDesktop.installed ? host.eigiDesktop.version || 'INSTALLED' : label(host.eigiDesktop.state)}`,
+        `Chrome Remote Desktop host: ${host.chromeRemoteDesktop.installed ? 'INSTALLED' : label(host.chromeRemoteDesktop.state)}; service: ${host.chromeRemoteDesktop.service || 'UNKNOWN'}`,
+        `Connected Android companion: ${host.mobileCompanion.androidInstalled === true ? 'INSTALLED' : host.mobileCompanion.androidConnected ? 'NOT INSTALLED' : 'NOT DETECTED'}`,
         `Windows UI Automation: ${host.uiAutomation}`
       ],
       data: host
@@ -498,6 +517,7 @@ export function createSetupSystem(options = {}) {
 
     // ── FINAL REPORT ─────────────────────────────────────────────────────────
     const report = buildReport({
+      host,
       claude,
       codex: codexConfigured,
       daemon,
@@ -524,37 +544,92 @@ export function createSetupSystem(options = {}) {
   }
 
   async function installPrerequisites({ host, approved }) {
-    const targets = [
+    const packageTargets = [
       { name: 'Node.js LTS', package: 'OpenJS.NodeJS.LTS', present: host.node?.installed },
       { name: 'Git', package: 'Git.Git', present: host.git?.installed }
     ].filter((target) => !target.present);
+    const needsEigi = host.eigiDesktop?.installed !== true;
+    const needsChromeRemoteDesktop = host.chromeRemoteDesktop?.installed !== true;
+    const needsMobileStore = host.mobileCompanion?.androidConnected === true && host.mobileCompanion?.androidInstalled === false;
 
-    if (targets.length === 0) {
-      return { state: SetupState.ALREADY_ENABLED, lines: ['Node.js, npm and Git are already installed.'] };
+    if (packageTargets.length === 0 && !needsEigi && !needsChromeRemoteDesktop && !needsMobileStore) {
+      return { state: SetupState.ALREADY_ENABLED, lines: ['Node.js, npm, Git, Eigi Desktop and Chrome Remote Desktop are already installed.'] };
     }
     if (!approved) {
-      return { state: SetupState.MANUAL_ACTION_REQUIRED, lines: [`Missing: ${targets.map((t) => t.name).join(', ')}.`] };
-    }
-    if (!host.winget?.installed) {
-      return { state: SetupState.UNSUPPORTED, lines: ['Windows Package Manager is unavailable, so missing prerequisites cannot be installed automatically.'] };
+      const missing = [
+        ...packageTargets.map((target) => target.name),
+        ...(needsEigi ? ['Eigi Desktop'] : []),
+        ...(needsChromeRemoteDesktop ? ['Chrome Remote Desktop'] : [])
+      ];
+      return { state: SetupState.MANUAL_ACTION_REQUIRED, lines: [`Missing: ${missing.join(', ')}.`] };
     }
 
     const lines = [];
-    let state = SetupState.ENABLED;
-    for (const target of targets) {
-      const installed = await exec('winget.exe', [
-        'install', '--id', target.package, '--exact', '--source', 'winget',
-        '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity'
-      ], { timeout: 900000 });
-      if (installed.code === 0) {
-        lines.push(`${target.name}: installation completed. Reopen the terminal so PATH refreshes.`);
-        state = SetupState.MANUAL_ACTION_REQUIRED;
+    const states = [];
+    if (packageTargets.length > 0) {
+      if (!host.winget?.installed) {
+        lines.push('Windows Package Manager is unavailable, so Node.js or Git cannot be installed automatically.');
+        states.push(SetupState.UNSUPPORTED);
       } else {
-        lines.push(`${target.name}: installation failed (exit ${installed.code}).`);
-        state = SetupState.FAILED;
+        for (const target of packageTargets) {
+          const installed = await exec('winget.exe', [
+            'install', '--id', target.package, '--exact', '--source', 'winget',
+            '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity'
+          ], { timeout: 900000 });
+          if (installed.code === 0) {
+            lines.push(`${target.name}: installation completed. Reopen the terminal so PATH refreshes.`);
+            states.push(SetupState.MANUAL_ACTION_REQUIRED);
+          } else {
+            lines.push(`${target.name}: installation failed (exit ${installed.code}).`);
+            states.push(SetupState.FAILED);
+          }
+        }
       }
     }
-    return { state, lines };
+
+    if (needsEigi) {
+      const eigi = await installEigiDesktop({
+        exec,
+        scriptPath: eigiScriptPath || path.resolve('scripts', 'install-eigi-desktop.ps1'),
+        approved
+      }).catch(() => ({ installed: false, state: SetupState.FAILED, reason: 'Eigi Desktop installer failed.' }));
+      host.eigiDesktop = eigi;
+      states.push(eigi.state);
+      lines.push(eigi.installed
+        ? `Eigi Desktop ${eigi.version || ''}: installed and independently detected.`.replace(/\s+:/, ':')
+        : `Eigi Desktop: ${eigi.reason || eigi.state}.`);
+    } else {
+      states.push(SetupState.ALREADY_ENABLED);
+      lines.push(`Eigi Desktop ${host.eigiDesktop.version || ''}: already installed.`.replace(/\s+:/, ':'));
+    }
+
+    if (needsChromeRemoteDesktop) {
+      const remote = await installChromeRemoteDesktop({
+        exec,
+        scriptPath: chromeRemoteDesktopScriptPath || path.resolve('scripts', 'install-chrome-remote-desktop.ps1'),
+        approved
+      }).catch(() => ({ installed: false, state: SetupState.FAILED, reason: 'Chrome Remote Desktop installer failed.' }));
+      host.chromeRemoteDesktop = remote;
+      states.push(remote.state);
+      lines.push(remote.installed
+        ? `Chrome Remote Desktop${remote.version ? ` ${remote.version}` : ''}: installed and independently detected.`
+        : `Chrome Remote Desktop: ${remote.reason || remote.state}.`);
+    } else {
+      states.push(SetupState.ALREADY_ENABLED);
+      lines.push(`Chrome Remote Desktop${host.chromeRemoteDesktop.version ? ` ${host.chromeRemoteDesktop.version}` : ''}: already installed.`);
+    }
+
+    host.mobileCompanion = await prepareMobileCompanion({ exec, approved, openStore: true })
+      .catch(() => ({ state: SetupState.UNKNOWN, androidConnected: false, androidInstalled: null, storeOpened: false, reason: 'Mobile companion setup could not be inspected.' }));
+    if (host.mobileCompanion.androidInstalled) {
+      lines.push('Android companion: Chrome Remote Desktop is already installed on the connected phone.');
+    } else if (host.mobileCompanion.storeOpened) {
+      lines.push('Android companion: the official Play Store page was opened on the connected phone; approve installation on the phone.');
+    } else {
+      lines.push(`Mobile companion: ${host.mobileCompanion.reason || 'Use the official Android store page or iOS web access.'}`);
+    }
+
+    return { state: aggregateState(states), lines };
   }
 
   async function startServices({ claude, codex, daemon: initialDaemon, desktop = null, approved, claudeCommand = 'claude', codexCommand = 'codex' }) {
@@ -708,6 +783,8 @@ export function buildChecks({ host, claude, codex, desktop, power, daemon = null
     { id: 'allow-connections', label: 'Codex Desktop Allow connections enabled', state: desktop?.allowConnections ?? SetupState.UNKNOWN },
     { id: 'keep-awake-app', label: 'Codex Desktop Keep this PC awake enabled', state: desktop?.keepAwake ?? SetupState.UNKNOWN },
     { id: 'keep-awake-power', label: 'Plugged-in sleep disabled', state: power?.state ?? SetupState.UNKNOWN },
+    { id: 'eigi-desktop', label: 'Eigi Desktop installed', state: host?.eigiDesktop?.installed ? SetupState.ENABLED : host?.eigiDesktop?.state ?? SetupState.UNKNOWN },
+    { id: 'chrome-remote-desktop-host', label: 'Chrome Remote Desktop host installed', state: host?.chromeRemoteDesktop?.installed ? SetupState.ENABLED : host?.chromeRemoteDesktop?.state ?? SetupState.UNKNOWN },
     { id: 'online', label: 'Host is online and available', state: host?.internet === true ? SetupState.ENABLED : host?.internet === false ? SetupState.FAILED : SetupState.UNKNOWN },
     { id: 'pairing', label: 'Mobile pairing verified', state: pairingVerified ? SetupState.ENABLED : SetupState.UNKNOWN }
   ];
@@ -721,7 +798,7 @@ export function buildChecks({ host, claude, codex, desktop, power, daemon = null
   ];
 }
 
-export function buildReport({ claude, codex, daemon, desktop, power, services, verdict, loginLaunched, providers = ['codex', 'claude'] }) {
+export function buildReport({ host, claude, codex, daemon, desktop, power, services, verdict, loginLaunched, providers = ['codex', 'claude'] }) {
   const wantsClaude = providers.includes('claude');
   const wantsCodex = providers.includes('codex');
   const codexReady = codex?.auth === SetupState.ENABLED && codex?.capability === SetupState.ENABLED && (daemon?.state === SetupState.ENABLED);
@@ -733,6 +810,10 @@ export function buildReport({ claude, codex, daemon, desktop, power, services, v
     `Claude remote control: ${!wantsClaude ? 'NOT SELECTED' : claudeReady ? 'READY' : label(claude?.state)}`,
     `Allow connections: ${!wantsCodex ? 'NOT SELECTED' : label(desktop?.allowConnections)}`,
     `Keep this PC awake: ${!wantsCodex ? 'NOT SELECTED' : label(desktop?.keepAwake)}`,
+    `Eigi Desktop: ${host?.eigiDesktop?.installed ? `INSTALLED${host.eigiDesktop.version ? ` (${host.eigiDesktop.version})` : ''}` : label(host?.eigiDesktop?.state)}`,
+    `Chrome Remote Desktop host: ${host?.chromeRemoteDesktop?.installed ? `INSTALLED${host.chromeRemoteDesktop.version ? ` (${host.chromeRemoteDesktop.version})` : ''}` : label(host?.chromeRemoteDesktop?.state)}`,
+    `Android companion: ${host?.mobileCompanion?.androidInstalled === true ? 'INSTALLED' : host?.mobileCompanion?.storeOpened ? 'PLAY STORE OPENED; APPROVAL REQUIRED ON PHONE' : host?.mobileCompanion?.androidConnected ? 'NOT INSTALLED' : 'NO ADB-AUTHORIZED PHONE DETECTED'}`,
+    'iPhone/iPad companion: use https://remotedesktop.google.com/access in the browser.',
     `Plugged-in sleep: ${power?.state === SetupState.ENABLED || power?.state === SetupState.ALREADY_ENABLED ? 'DISABLED' : label(power?.state)}`,
     `Background services: ${services?.state === SetupState.ENABLED ? 'RUNNING' : label(services?.state)}`,
     `Account: ${account}`,

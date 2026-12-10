@@ -19,6 +19,9 @@ import {
   readAcStandbySeconds,
   inspectClaude,
   inspectCodex,
+  installEigiDesktop,
+  installChromeRemoteDesktop,
+  prepareMobileCompanion,
   startCodexDaemon,
   enableCodexFeature,
   parseFeaturesList,
@@ -55,7 +58,9 @@ const WINDOWS_ROUTES = () => [
   [/^powershell\.exe .*UIAutomationClient/, { code: 0, stdout: 'AVAILABLE' }],
   [/^powershell\.exe .*Get-Process/, { code: 0, stdout: 'Codex' }],
   [/^powershell\.exe .*PSVersion/, { code: 0, stdout: '7.4.0' }],
-  [/^sc\.exe query chromoting/, { code: 1, stdout: '', stderr: 'service not found' }]
+  [/^powershell\.exe .*install-eigi-desktop\.ps1 .*VerifyOnly/, { code: 0, stdout: '{"installed":true,"path":"C:\\\\Users\\\\test\\\\AppData\\\\Local\\\\Programs\\\\Eigi\\\\Eigi.exe","version":"1.4.2","installerVerified":null,"signatureStatus":null,"state":"ALREADY_ENABLED","reason":null}' }],
+  [/^powershell\.exe .*install-chrome-remote-desktop\.ps1 .*VerifyOnly/, { code: 0, stdout: '{"installed":true,"path":"C:\\\\Program Files (x86)\\\\Google\\\\Chrome Remote Desktop\\\\CurrentVersion\\\\remoting_host.exe","version":"140.0","service":"RUNNING","installerVerified":null,"signatureStatus":null,"state":"ALREADY_ENABLED","reason":null}' }],
+  [/^sc\.exe query chromoting/, { code: 0, stdout: 'STATE              : 4  RUNNING', stderr: '' }]
 ];
 
 const CLAUDE_ROUTES = () => [
@@ -125,6 +130,9 @@ test('setup refuses every mutation without approval', async () => {
     /powercfg\.exe \/change/.test(call.key) ||
     /features enable/.test(call.key) ||
     /remote-control start/.test(call.key) ||
+    /install-eigi-desktop\.ps1 .*Install/.test(call.key) ||
+    /install-chrome-remote-desktop\.ps1 .*Install/.test(call.key) ||
+    /shell am start/.test(call.key) ||
     /-File .*enable-codex-desktop-remote/.test(call.key)
   ));
   assert.deepEqual(mutations.map((call) => call.key), [], 'no mutating command may run before approval');
@@ -136,6 +144,87 @@ test('the registry refuses non-interactive setup without --yes', async () => {
   assert.equal(result.ok, false);
   assert.equal(result.title, 'SETUP APPROVAL REQUIRED');
   assert.equal(result.data.exitCode, EXIT_CODE.MANUAL_ACTION_REQUIRED);
+});
+
+test('Eigi Desktop installation is approval-gated and verifies the installed application', async () => {
+  const calls = [];
+  const exec = async (command, args = []) => {
+    calls.push([command, ...args].join(' '));
+    return {
+      code: 0,
+      stdout: '{"installed":true,"path":"C:\\\\Users\\\\test\\\\AppData\\\\Local\\\\Programs\\\\Eigi\\\\Eigi.exe","version":"1.4.2","installerVerified":true,"signatureStatus":"Valid","state":"ENABLED","reason":null}',
+      stderr: ''
+    };
+  };
+
+  const denied = await installEigiDesktop({ exec, approved: false });
+  assert.equal(denied.state, SetupState.MANUAL_ACTION_REQUIRED);
+  assert.equal(calls.length, 0);
+
+  const installed = await installEigiDesktop({ exec, approved: true, scriptPath: 'scripts/install-eigi-desktop.ps1' });
+  assert.equal(installed.installed, true);
+  assert.equal(installed.installerVerified, true);
+  assert.match(calls[0], /install-eigi-desktop\.ps1 .*Install/);
+});
+
+test('Eigi Desktop installer uses the pinned HTTPS host, signature validation and silent mode', async () => {
+  const script = await fs.readFile(new URL('../scripts/install-eigi-desktop.ps1', import.meta.url), 'utf8');
+  assert.match(script, /https:\/\/downloads\.eigi\.ai\/desktop\/stable\/windows-x64\/Eigi-Setup-1\.4\.2-x64\.exe/);
+  assert.match(script, /Get-AuthenticodeSignature/);
+  assert.match(script, /SignatureStatus\]::Valid/);
+  assert.match(script, /-ArgumentList '\/S'/);
+  assert.doesNotMatch(script, /password|token|cookie|remote-access PIN/i);
+});
+
+test('Chrome Remote Desktop installation is approval-gated', async () => {
+  const calls = [];
+  const exec = async (command, args = []) => {
+    calls.push([command, ...args].join(' '));
+    return { code: 0, stdout: '{"installed":true,"state":"ENABLED","service":"RUNNING","installerVerified":true,"signatureStatus":"Valid"}', stderr: '' };
+  };
+
+  const denied = await installChromeRemoteDesktop({ exec, approved: false });
+  assert.equal(denied.state, SetupState.MANUAL_ACTION_REQUIRED);
+  assert.equal(calls.length, 0);
+
+  const installed = await installChromeRemoteDesktop({ exec, approved: true, scriptPath: 'scripts/install-chrome-remote-desktop.ps1' });
+  assert.equal(installed.installed, true);
+  assert.match(calls[0], /install-chrome-remote-desktop\.ps1 .*Install/);
+});
+
+test('Chrome Remote Desktop installer pins Google, validates the signature and uses silent MSI flags', async () => {
+  const script = await fs.readFile(new URL('../scripts/install-chrome-remote-desktop.ps1', import.meta.url), 'utf8');
+  assert.match(script, /https:\/\/dl\.google\.com\/edgedl\/chrome-remote-desktop\/chromeremotedesktophost\.msi/);
+  assert.match(script, /Get-AuthenticodeSignature/);
+  assert.match(script, /SignatureStatus\]::Valid/);
+  assert.match(script, /Google/);
+  assert.match(script, /'\/qn'/);
+  assert.match(script, /'\/norestart'/);
+  assert.doesNotMatch(script, /password|token|cookie|remote-access PIN/i);
+});
+
+test('mobile companion detects an installed Android app without opening the store', async () => {
+  const { exec, calls } = createFakeExec([
+    [/^where\.exe adb\.exe/, { code: 0, stdout: 'C:\\Android\\adb.exe' }],
+    [/adb\.exe devices$/, { code: 0, stdout: 'List of devices attached\nredacted-device\tdevice' }],
+    [/shell pm path com\.google\.chromeremotedesktop/, { code: 0, stdout: 'package:/data/app/base.apk' }]
+  ]);
+  const result = await prepareMobileCompanion({ exec, approved: true, openStore: true });
+  assert.equal(result.androidInstalled, true);
+  assert.equal(result.storeOpened, false);
+  assert.ok(!calls.some((call) => /shell am start/.test(call.key)));
+});
+
+test('mobile companion opens only the official Play Store listing after approval', async () => {
+  const { exec, calls } = createFakeExec([
+    [/^where\.exe adb\.exe/, { code: 0, stdout: 'C:\\Android\\adb.exe' }],
+    [/adb\.exe devices$/, { code: 0, stdout: 'List of devices attached\nredacted-device\tdevice' }],
+    [/shell pm path com\.google\.chromeremotedesktop/, { code: 1, stdout: '' }],
+    [/shell am start/, { code: 0, stdout: 'Starting: Intent' }]
+  ]);
+  const result = await prepareMobileCompanion({ exec, approved: true, openStore: true });
+  assert.equal(result.storeOpened, true);
+  assert.ok(calls.some((call) => call.key.includes('market://details?id=com.google.chromeremotedesktop')));
 });
 
 /* ── 2. idempotency ──────────────────────────────────────────────────────── */
@@ -451,6 +540,9 @@ test('/setup verify performs no writes and starts no processes', async () => {
     /powercfg\.exe \/change/.test(call.key) ||
     /features enable/.test(call.key) ||
     /remote-control start/.test(call.key) ||
+    /install-eigi-desktop\.ps1 .*Install/.test(call.key) ||
+    /install-chrome-remote-desktop\.ps1 .*Install/.test(call.key) ||
+    /shell am start/.test(call.key) ||
     /-File .*enable-codex-desktop-remote\.ps1(?!.*-VerifyOnly)/.test(call.key)
   ));
   assert.deepEqual(forbidden.map((call) => call.key), []);
@@ -464,7 +556,8 @@ test('/setup verify reports every required check', async () => {
   for (const id of [
     'claude-installed', 'claude-auth', 'claude-remote', 'claude-preference', 'claude-session',
     'codex-installed', 'codex-autostart', 'codex-daemon', 'desktop-found',
-    'allow-connections', 'keep-awake-app', 'keep-awake-power', 'online', 'pairing'
+    'allow-connections', 'keep-awake-app', 'keep-awake-power', 'eigi-desktop',
+    'chrome-remote-desktop-host', 'online', 'pairing'
   ]) {
     assert.ok(ids.includes(id), `missing verification check ${id}`);
   }
@@ -482,7 +575,7 @@ test('an unknown component prevents READY', () => {
 
 test('pairing that cannot be proven prevents READY', () => {
   const checks = buildChecks({
-    host: { internet: true },
+    host: { internet: true, eigiDesktop: { installed: true, state: SetupState.ENABLED }, chromeRemoteDesktop: { installed: true, state: SetupState.ENABLED } },
     claude: { installed: true, supportedVersion: true, auth: SetupState.ENABLED, capability: SetupState.ENABLED, preference: { state: SetupState.ENABLED }, session: SetupState.ENABLED },
     codex: { installed: true, auth: SetupState.ENABLED, capability: SetupState.ENABLED, daemonAutoStart: SetupState.ENABLED },
     desktop: { appFound: true, allowConnections: SetupState.ENABLED, keepAwake: SetupState.ENABLED },
@@ -821,7 +914,7 @@ test('selecting Claude only skips the Codex desktop settings and daemon', async 
 
 test('a selected but uninstalled provider is skipped, never blocking', () => {
   const checks = buildChecks({
-    host: { internet: true },
+    host: { internet: true, eigiDesktop: { installed: true, state: SetupState.ENABLED }, chromeRemoteDesktop: { installed: true, state: SetupState.ENABLED } },
     claude: { installed: false },
     codex: { installed: false },
     desktop: { appFound: false },

@@ -1,0 +1,69 @@
+import path from 'node:path';
+import { SetupState } from './constants.js';
+import { safeJson } from './util.js';
+
+export const EIGI_DESKTOP_URL = 'https://downloads.eigi.ai/desktop/stable/windows-x64/Eigi-Setup-1.4.2-x64.exe';
+
+export function defaultEigiInstallerScript() {
+  return path.resolve('scripts', 'install-eigi-desktop.ps1');
+}
+
+export function classifyEigiResult(result, { installing = false } = {}) {
+  const payload = safeJson(result?.stdout);
+  if (payload?.installed === true && ['ENABLED', 'ALREADY_ENABLED'].includes(payload.state)) {
+    return {
+      installed: true,
+      state: installing ? SetupState.ENABLED : SetupState.ALREADY_ENABLED,
+      path: payload.path || null,
+      version: payload.version || null,
+      installerVerified: payload.installerVerified === true ? true : null,
+      signatureStatus: payload.signatureStatus || null,
+      reason: null
+    };
+  }
+  if (payload?.state === 'DISABLED') {
+    return {
+      installed: false,
+      state: SetupState.DISABLED,
+      path: null,
+      version: null,
+      installerVerified: null,
+      signatureStatus: null,
+      reason: payload.reason || 'Eigi Desktop is not installed.'
+    };
+  }
+  return {
+    installed: false,
+    state: result?.code === 124 ? SetupState.UNKNOWN : SetupState.FAILED,
+    path: null,
+    version: null,
+    installerVerified: payload?.installerVerified === true ? true : false,
+    signatureStatus: payload?.signatureStatus || null,
+    reason: payload?.reason || (result?.code === 124 ? 'Eigi Desktop setup timed out.' : 'Eigi Desktop setup could not be verified.')
+  };
+}
+
+export async function inspectEigiDesktop({ exec, scriptPath = defaultEigiInstallerScript() } = {}) {
+  if (typeof exec !== 'function') throw new Error('inspectEigiDesktop requires an exec function.');
+  const result = await exec('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', scriptPath, '-VerifyOnly'
+  ], { timeout: 30000 });
+  return classifyEigiResult(result, { installing: false });
+}
+
+export async function installEigiDesktop({ exec, scriptPath = defaultEigiInstallerScript(), approved = false } = {}) {
+  if (typeof exec !== 'function') throw new Error('installEigiDesktop requires an exec function.');
+  if (!approved) {
+    return {
+      installed: false,
+      state: SetupState.MANUAL_ACTION_REQUIRED,
+      reason: 'Eigi Desktop installation requires explicit approval.'
+    };
+  }
+  const result = await exec('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', scriptPath, '-Install', '-DownloadUrl', EIGI_DESKTOP_URL
+  ], { timeout: 900000 });
+  return classifyEigiResult(result, { installing: true });
+}

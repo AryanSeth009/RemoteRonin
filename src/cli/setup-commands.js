@@ -19,6 +19,9 @@ import {
 
 export const setupPlan = Object.freeze([
   'Install missing prerequisites through the Windows Package Manager (winget).',
+  'Download Eigi Desktop 1.4.2 from downloads.eigi.ai, verify its Windows signature, install it silently, and confirm the application is present.',
+  'Download Google\'s signed Chrome Remote Desktop Windows MSI, install it with Windows approval, and verify the host and service.',
+  'If one ADB-authorized Android phone is connected, open its official Chrome Remote Desktop Play Store page; iPhone and iPad use official web access.',
   'Configure Claude Code remote control only through official Claude CLI commands.',
   'Enable the Codex daemon auto-start feature and start the official remote-control daemon.',
   'Enable Codex Desktop "Allow connections" and "Keep this PC awake" using Windows UI Automation.',
@@ -140,7 +143,10 @@ export function createSetupCommands({ dataDir, getDataDir, out, item, rawLine = 
           item('INFO', `Run /setup install ${selection} --yes after reviewing the changes, or use interactive /setup.`)
         ], false, { exitCode: EXIT_CODE.MANUAL_ACTION_REQUIRED });
       }
-      return options.installSelection(selection);
+      if (typeof installSelection !== 'function') {
+        return out('SETUP INSTALLATION', [item('ERROR', 'The installer registry is unavailable.')], false, { exitCode: EXIT_CODE.FAILED });
+      }
+      return installSelection(selection);
     }
 
     const repairOnly = sub === 'repair';

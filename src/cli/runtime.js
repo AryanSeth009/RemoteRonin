@@ -7,7 +7,17 @@ import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { createSetupCommands, setupPlan } from './setup-commands.js';
-import { EXIT_CODE, redact as redactText } from '../setup/index.js';
+import {
+ EXIT_CODE,
+ redact as redactText,
+ inspectEigiDesktop,
+ installEigiDesktop,
+ inspectChromeRemoteDesktop,
+ installChromeRemoteDesktop,
+ prepareMobileCompanion,
+ ANDROID_CRD_STORE_URL,
+ IOS_CRD_WEB_URL
+} from '../setup/index.js';
 
 const C={reset:'\x1b[0m',gold:'\x1b[38;2;255;202;40m',muted:'\x1b[38;2;157;124;32m',green:'\x1b[32m',red:'\x1b[31m',crimson:'\x1b[38;2;235;30;52m',darkRed:'\x1b[38;2;110;12;24m',yellow:'\x1b[33m',gray:'\x1b[90m',white:'\x1b[97m',bold:'\x1b[1m'};
 const appData=process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming');
@@ -39,7 +49,8 @@ const installerCatalog={
  codex:{name:'Codex CLI',kind:'npm-global',package:'@openai/codex@latest',tool:'codex'},
  claude:{name:'Claude Code',kind:'npm-global',package:'@anthropic-ai/claude-code',tool:'claude'},
  browser:{name:'Playwright + Chromium',kind:'playwright'},
- remote:{name:'Chrome Remote Desktop',kind:'official-page'},
+ eigi:{name:'Eigi Desktop 1.4.2',kind:'eigi-installer'},
+ remote:{name:'Chrome Remote Desktop',kind:'chrome-remote-desktop'},
  opencode:{name:'OpenCode',kind:'download-page'}
 };
 async function hasPlaywright(){try{await import('playwright');return true;}catch{return false;}}
@@ -50,6 +61,19 @@ async function installOne(id,tools){
  const detected=definition.tool&&tools.find(tool=>tool.id===definition.tool);
  if(detected?.healthy)return{ok:true,message:`${definition.name}: already installed (${detected.version})`};
  if(id==='browser'&&await hasPlaywright())return{ok:true,message:'Playwright: already installed'};
+ if(definition.kind==='eigi-installer'){
+  const current=await inspectEigiDesktop({exec:(command,args,options={})=>run(command,args,options.cwd,options.timeout)});
+  if(current.installed)return{ok:true,message:`Eigi Desktop: already installed${current.version?` (${current.version})`:''}`};
+  const installed=await installEigiDesktop({exec:(command,args,options={})=>run(command,args,options.cwd,options.timeout),approved:true});
+  return{ok:installed.installed,message:installed.installed?`Eigi Desktop: installed and verified${installed.version?` (${installed.version})`:''}`:`Eigi Desktop: installation failed (${installed.reason||installed.state})`};
+ }
+ if(definition.kind==='chrome-remote-desktop'){
+  const invoke=(command,args,options={})=>run(command,args,options.cwd,options.timeout);
+  const current=await inspectChromeRemoteDesktop({exec:invoke});
+  if(current.installed)return{ok:true,message:`Chrome Remote Desktop: already installed${current.version?` (${current.version})`:''}`};
+  const installed=await installChromeRemoteDesktop({exec:invoke,approved:true});
+  return{ok:installed.installed,message:installed.installed?`Chrome Remote Desktop: installed and verified${installed.version?` (${installed.version})`:''}`:`Chrome Remote Desktop: installation failed (${installed.reason||installed.state})`};
+ }
  if(definition.kind==='official-page'){const opened=await run('cmd.exe',['/c','start','','https://remotedesktop.google.com/access'],undefined,10000);return{ok:opened.code===0,message:opened.code===0?'Chrome Remote Desktop official setup opened; complete Google sign-in and choose your own PIN.':`Could not open Chrome Remote Desktop setup: ${opened.stderr||'unknown error'}`};}
  if(definition.kind==='download-page'){const opened=await run('cmd.exe',['/c','start','','https://opencode.ai/docs'],undefined,10000);return{ok:opened.code===0,message:opened.code===0?'OpenCode official download page opened; Windows package-manager installation is not currently automated.':`Could not open OpenCode documentation: ${opened.stderr||'unknown error'}`};}
  if(definition.kind==='winget'){
@@ -68,7 +92,7 @@ async function installOne(id,tools){
  return{ok:false,message:`${definition.name}: unsupported installer method`};
 }
 async function installSelection(selection){
- const groups={required:['node','git','remote'],ai:['codex','claude','opencode'],browser:['browser'],recommended:['node','git','vscode','codex','claude','opencode','browser','remote']};
+ const groups={required:['node','git','remote'],ai:['codex','claude','opencode','eigi'],browser:['browser'],eigi:['eigi'],recommended:['node','git','vscode','codex','claude','opencode','eigi','browser','remote']};
  const ids=groups[selection]||[selection]; const tools=await detectTools(); const lines=[]; let ok=true;
  for(const id of ids){const installed=await installOne(id,tools);ok&&=installed.ok;lines.push(item(installed.ok?'OK':'ERROR',installed.message));await log(installed.ok?'OK':'ERROR','installer',installed.message);}
  if(['ai','recommended'].includes(selection)){const configured=await setupCommands.runRemoteSetup({approved:true,allowInstall:false});ok&&=configured.ok;lines.push(...configured.lines);await log(configured.ok?'OK':'WARN','ai-remote-setup',`Provider remote control finished with exit code ${configured.exitCode}`);}
@@ -78,13 +102,14 @@ async function installSelection(selection){
 }
 
 const setupCommands=createSetupCommands({getDataDir:()=>dataDir,out,item,rawLine,log,installSelection});
-const help=[['/help','Show supported commands'],['/setup','One-command remote-control setup (one approval)'],['/setup install <group> --yes','Install required/ai/browser/recommended'],['/setup verify','Read-only verification of every remote-control requirement'],['/setup repair --yes','Repair only failed or disabled components'],['/status','Show real host status'],['/tools','Detect developer tools'],['/doctor','Run diagnostics'],['/remote [open]','Inspect/open Chrome Remote Desktop'],['/projects','List registered projects'],['/project add <path> [name]','Register a project'],['/project select <name>','Select a project'],['/project remove <name>','Remove project registration'],['/changes','Show Git changes'],['/diff [--staged]','Show Git diff'],['/preview [url]','Check preview reachability'],['/screenshot [url]','Capture with optional Playwright'],['/logs','Show log location'],['/settings [url <url>]','Show/update settings'],['/clear','Clear interactive output'],['/exit','Exit']];
+const help=[['/help','Show supported commands'],['/setup','One-command remote-control + desktop/mobile setup'],['/setup install <group> --yes','Install required/ai/eigi/browser/recommended'],['/setup verify','Read-only verification of every setup requirement'],['/setup repair --yes','Repair only failed or disabled components'],['/status','Show real host status'],['/tools','Detect developer tools'],['/doctor','Run diagnostics'],['/remote [open]','Inspect/open Chrome Remote Desktop'],['/mobile [setup --yes]','Inspect phone or open the Android Play Store page'],['/projects','List registered projects'],['/project add <path> [name]','Register a project'],['/project select <name>','Select a project'],['/project remove <name>','Remove project registration'],['/changes','Show Git changes'],['/diff [--staged]','Show Git diff'],['/preview [url]','Check preview reachability'],['/screenshot [url]','Capture with optional Playwright'],['/logs','Show log location'],['/settings [url <url>]','Show/update settings'],['/clear','Clear interactive output'],['/exit','Exit']];
 const handlers={
  help:async()=>out('COMMANDS',help.map(([a,b])=>item('INFO',a.padEnd(31)+b))),
  setup:setupCommands.setupHandler,
  status:async()=>{const[t,r,p]=await Promise.all([detectTools(),remoteStatus(),projectState()]);return out('SYSTEM STATUS',[item('INFO',`Host: ${os.hostname()} · ${os.platform()} ${os.release()} · ${os.arch()}`),item('INFO',`Node: ${process.version}`),item('INFO',`Tools detected: ${t.filter(x=>x.installed).length}/${t.length}`),item(r.installed?'OK':'WARN',`Chrome Remote Desktop: ${r.installed?'INSTALLED':'NOT FOUND'} · ${r.service}`),item(p.active?'OK':'WARN',`Active project: ${p.active?.name||'NOT SELECTED'}`)]);},
  tools:async()=>{const tools=await detectTools();return out('DEVELOPER TOOLS',tools.map(t=>item(t.healthy?'OK':'WARN',`${t.name.padEnd(18)} ${t.installed?`INSTALLED · ${t.version}`:'NOT FOUND'}`)),true,tools);},
  remote:async(args)=>{const r=await remoteStatus(),lines=[item(r.installed?'OK':'WARN',`Host installation: ${r.installed?'INSTALLED':'NOT FOUND'}`),item(r.service==='RUNNING'?'OK':'WARN',`Host service: ${r.service}`),item('WARN',`Remote configuration: ${r.configuration}`),item('INFO','RemoteRonin never reads or stores your remote PIN.')];if(args[0]==='open'){const opened=await run('cmd.exe',['/c','start','','https://remotedesktop.google.com/access']);lines.push(item(opened.code?'ERROR':'OK','Opened official Chrome Remote Desktop access page.'));}else lines.push(item('INFO','Run /remote open to configure or verify access.'));return out('REMOTE ACCESS',lines);},
+ mobile:async(args)=>{const setup=args[0]==='setup',approved=args.includes('--yes');if(setup&&!approved)return out('MOBILE SETUP APPROVAL REQUIRED',[item('WARN','Opening an app-store page on the connected phone requires approval.'),item('INFO','Run /mobile setup --yes after connecting and authorizing one Android phone with ADB.')],false,{exitCode:EXIT_CODE.MANUAL_ACTION_REQUIRED});const result=await prepareMobileCompanion({exec:(command,argv,options={})=>run(command,argv,options.cwd,options.timeout),approved,openStore:setup});const lines=[item(result.androidInstalled?'OK':result.androidConnected?'WARN':'INFO',`Android companion: ${result.androidInstalled?'INSTALLED':result.storeOpened?'PLAY STORE OPENED':result.androidConnected?'NOT INSTALLED':'NOT DETECTED'}`),item('INFO',`Android: ${ANDROID_CRD_STORE_URL}`),item('INFO',`iPhone/iPad: ${IOS_CRD_WEB_URL}`)];if(result.reason)lines.push(item(result.storeOpened?'WARN':'INFO',result.reason));return out('MOBILE COMPANION',lines,result.androidInstalled===true||result.storeOpened===true,{mobile:result});},
  projects:async()=>{const s=await projectState();return out('REGISTERED PROJECTS',s.config.projects.length?s.config.projects.map(p=>item(p.id===s.active?.id?'OK':'INFO',`${p.id===s.active?.id?'*':' '} ${p.name} · ${p.path}`)):[item('WARN','No projects registered. Use /project add <path>.')]);},
  project:async(args)=>{const c=await load();if(args[0]==='add'&&args[1]){const resolved=path.resolve(args[1]),stat=await fs.stat(resolved);if(!stat.isDirectory())throw new Error('Project path is not a directory.');let p=c.projects.find(x=>x.path.toLowerCase()===resolved.toLowerCase());if(!p){p={id:crypto.randomUUID(),name:args.slice(2).join(' ')||path.basename(resolved),path:resolved,addedAt:new Date().toISOString()};c.projects.push(p);}c.activeProjectId??=p.id;await save(c);return out('PROJECT ADDED',[item('OK',`${p.name} · ${p.path}`)]);}if(args[0]==='select'&&args[1]){const q=args.slice(1).join(' ').toLowerCase(),p=c.projects.find(x=>x.id===q||x.name.toLowerCase()===q);if(!p)throw new Error(`Project not found: ${args.slice(1).join(' ')}`);await fs.access(p.path);c.activeProjectId=p.id;await save(c);return out('PROJECT SELECTED',[item('OK',`${p.name} · ${p.path}`)]);}if(args[0]==='remove'&&args[1]){const q=args.slice(1).join(' ').toLowerCase(),index=c.projects.findIndex(x=>x.id===q||x.name.toLowerCase()===q);if(index<0)throw new Error(`Project not found: ${args.slice(1).join(' ')}`);const [removed]=c.projects.splice(index,1);if(c.activeProjectId===removed.id)c.activeProjectId=c.projects[0]?.id;await save(c);return out('PROJECT REMOVED',[item('OK',`${removed.name} registration removed; project files were not changed.`)]);}return out('PROJECT',[item('ERROR','Usage: /project add <path> [name], /project select <name>, or /project remove <name>')],false);},
  changes:async()=>{const p=await active(),r=await run('git',['status','--porcelain=v1','--branch'],p.path);if(r.code)throw new Error('The active project is not a Git repository.');const lines=r.stdout.split(/\r?\n/).filter(Boolean),head=lines.shift()||'';let branch=head.match(/^## No commits yet on (.+)$/)?.[1]||head.match(/^## Initial commit on (.+)$/)?.[1]||head.match(/^## ([^.\s]+)/)?.[1]||'UNKNOWN';return out(`CHANGES · ${p.name} · ${branch}`,lines.length?lines.map(x=>item('INFO',x)):[item('OK','Working tree is clean.')]);},
