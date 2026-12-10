@@ -264,6 +264,15 @@ function quickCommandLines(columns,maxLines,color){
  if(!fitting.length)return[];
  return[gold+'QUICK COMMANDS'+reset,...fitting.map(row=>row.value.replace(/\s+(\x1b\[0m)?$/,'$1'))];
 }
+/** The portrait at the largest size that fits, not centred; [] when too small to read. */
+function portraitBlock(availableRows,maxCells){
+ if(availableRows<10||maxCells<4)return[];
+ const scale=Math.min(availableRows/portraitShape.rows,maxCells/portraitShape.columns,1);
+ const targetRows=Math.floor(portraitShape.rows*scale);
+ const targetColumns=Math.min(maxCells,Math.max(4,Math.round(portraitShape.columns*scale)));
+ if(targetRows<10)return[];
+ return scaledPortrait(targetRows,targetColumns).map(line=>({value:line,width:targetColumns*2}));
+}
 export function startupLines({columns=100,rows=40,tools=[],showArtwork=true,color=true}={}){
  const width=Math.max(30,Math.min(columns,100)),inner=width-2,leftPad=' '.repeat(Math.max(0,Math.floor((columns-width)/2)));
  const gold=color?C.gold:'',muted=color?C.muted:'',bold=color?C.bold:'',reset=color?C.reset:'';
@@ -273,17 +282,35 @@ export function startupLines({columns=100,rows=40,tools=[],showArtwork=true,colo
  const gap=()=>{if(!tight)lines.push('');};
  const clip=(text)=>columns>2?text.slice(0,columns):text;
  const baseRows=(tight?9:14)+tools.length+1;
- const commands=quickCommandLines(columns,Math.max(0,rows-baseRows-(tight?0:1)),color);
- const availableRows=rows-baseRows-commands.length-(commands.length&&!tight?1:0);
+ const artRows=rows-baseRows;
+ const wantsArt=showArtwork!==false;
+ // The portrait always comes first. On wide colour terminals the quick commands
+ // sit beside it; otherwise they use whatever rows the portrait leaves free.
+ const COMMAND_WIDTH=47,SIDE_GAP=3;
+ let hero=[],below=[];
+ if(wantsArt&&color&&columns>=96){
+  const art=portraitBlock(artRows,Math.floor((columns-COMMAND_WIDTH-SIDE_GAP-2)/2));
+  const commands=art.length?quickCommandLines(COMMAND_WIDTH,art.length,color):[];
+  if(art.length){
+   const artWidth=art[0].width,total=artWidth+(commands.length?SIDE_GAP+COMMAND_WIDTH:0);
+   const pad=' '.repeat(Math.max(0,Math.floor((columns-total)/2)));
+   const offset=Math.max(0,Math.floor((art.length-commands.length)/2));
+   hero=art.map((line,index)=>{const command=commands[index-offset];return pad+line.value+(command?' '.repeat(SIDE_GAP)+command:'');});
+  }
+ }
+ if(!hero.length){
+  if(wantsArt)hero=artworkLines(columns,artRows,color);
+  below=quickCommandLines(columns,Math.max(0,artRows-hero.length-(tight?0:1)),color);
+ }
  gap();
- if(showArtwork!==false)lines.push(...artworkLines(columns,availableRows,color));
+ lines.push(...hero);
  gap();
  lines.push(muted+clip(' TERMINAL  TOOLS  PROJECTS  REMOTE  CHANGES  LOGS  SETTINGS')+reset);
  gap();
  lines.push(gold+bold+'AVAILABLE TOOLS'+reset);
  for(const tool of tools)lines.push((color?(tool.healthy?C.green:C.gray):'')+clip((tool.installed?'[+]':'[-]')+' '+tool.name.padEnd(18)+' '+(tool.installed?tool.version:'NOT FOUND'))+reset);
+ if(below.length){gap();lines.push(...below);}
  gap();
- if(commands.length){gap();lines.push(...commands);}
  lines.push(muted+clip('Real host detection / No simulated data / Type /help for every command')+reset);
  gap();
  return lines;

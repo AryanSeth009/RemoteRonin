@@ -27,7 +27,7 @@ test('portrait is dropped on short screens and can be switched off',()=>{
  assert.equal(dots(startupLines({columns:80,rows:24,tools})),0);
  assert.equal(dots(startupLines({columns:160,rows:60,tools,showArtwork:false})),0);
  assert.ok(dots(startupLines({columns:160,rows:60,tools}))>0);
- assert.ok(dots(startupLines({columns:120,rows:40,tools}))>0,'a 40-row terminal should show a portrait next to the quick commands');
+ assert.ok(dots(startupLines({columns:120,rows:30,tools}))>0,'a 30-row terminal should still show a portrait');
 });
 
 test('monochrome and narrow terminals fall back to the compact mark',()=>{
@@ -47,4 +47,14 @@ test('quick commands are listed on the start screen with what each does',()=>{
  assert.match(narrow,/\/setup verify/,'narrow terminals list one command per line');
  // Short screens give the commands priority over the portrait.
  assert.match(startupLines({columns:120,rows:30,tools,color:false}).join('\n'),/QUICK COMMANDS/);
+});
+
+test('the portrait is never dropped for the quick commands: wide terminals show both side by side',()=>{
+ for(const [columns,rows] of [[120,30],[155,49],[200,80]]){
+  const lines=startupLines({columns,rows,tools});
+  const text=lines.map(stripAnsi).join('\n');
+  assert.ok(dots(lines)>0,`portrait missing at ${columns}x${rows}`);
+  assert.match(text,/QUICK COMMANDS/);
+  assert.ok(lines.some(line=>line.includes('\u25cf')&&stripAnsi(line).includes('/setup')),'commands should sit beside the portrait');
+ }
 });
