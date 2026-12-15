@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Transcribe</title>
+<meta name="description" content="Turn voice notes, calls and videos into timestamped text. Whisper runs inside your browser, so your audio never leaves your device.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#04140d);--ink:light-dark(#0b0b0b,#eef6f1);--soft:light-dark(#4a4f4c,#a9bdb2);--em:#00a86b;--emk:light-dark(#00804f,#3fd69a);--pink:light-dark(#ffd6e0,#3a1d26);--line:light-dark(#0b0b0b,#2f4a3d);--card:light-dark(#fff,#0a2018)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-weight:800;line-height:1.05;margin:0}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+header{background:var(--em);color:#04140d}
+header .wrap{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:32px;padding-block:44px 40px;align-items:center}
+header h1{font-size:clamp(38px,6vw,56px)}
+header p{font-size:18px;margin:14px 0 0;max-width:34em}
+.wave{width:100%;height:150px;display:block}
+.wave rect{fill:#04140d}
+@media(max-width:760px){header .wrap{grid-template-columns:minmax(0,1fr)}.wave{height:90px}}
+main .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,320px);gap:28px;padding-block:28px 56px}
+@media(max-width:900px){main .wrap{grid-template-columns:minmax(0,1fr)}aside{order:-1}}
+#drop{border:3px dashed var(--line);border-radius:6px;padding:36px 20px;text-align:center;background:var(--pink);cursor:pointer}
+#drop.over{border-style:solid;border-color:var(--em)}
+#drop strong{display:block;font-size:24px;font-weight:800}
+#drop span{color:var(--soft)}
+#pick{position:absolute;width:1px;height:1px;opacity:0}
+aside{border:2px solid var(--line);border-radius:6px;padding:20px;align-self:start;background:var(--card)}
+aside h2{font-size:20px;margin-bottom:12px}
+label{display:block;font-weight:600;margin:14px 0 6px}
+select{width:100%;font:inherit;font-size:16px;min-height:44px;padding:8px 10px;border:2px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink)}
+.check{display:flex;gap:10px;align-items:center;font-weight:400;min-height:44px;margin:8px 0 0}
+.check input{width:20px;height:20px;accent-color:var(--em)}
+.note{font-size:14px;color:var(--soft);margin:10px 0 0}
+button{font:inherit;font-weight:600;min-height:44px;padding:8px 16px;border:2px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);cursor:pointer}
+button.go{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:focus-visible,select:focus-visible,#drop:focus-visible{outline:3px solid var(--em);outline-offset:2px}
+#jobs{display:grid;gap:20px;margin-top:24px}
+.job{border:2px solid var(--line);border-radius:6px;background:var(--card);overflow:hidden}
+.job .top{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:2px solid var(--line)}
+.job h3{font-size:19px;overflow-wrap:anywhere}
+.job .meta{color:var(--soft);font-size:14px}
+.bar{height:10px;background:var(--pink)}
+.bar i{display:block;height:100%;width:0;background:var(--em);transition:width .3s}
+.tools{display:flex;flex-wrap:wrap;gap:8px}
+.text{max-height:420px;overflow:auto;padding:14px 16px;margin:0;font-size:15px}
+.seg{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:12px;padding:3px 0}
+.seg b{font-weight:600;color:var(--emk);font-variant-numeric:tabular-nums}
+.err{color:light-dark(#b00020,#ff8a9b);padding:14px 16px;margin:0}
+.empty{color:var(--soft);padding:14px 16px;margin:0}
+.how{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:28px}
+.how div{border-top:3px solid var(--ink);padding-top:10px}
+.how h3{font-size:17px;margin-bottom:4px}
+.how p{margin:0;color:var(--soft);font-size:15px}
+@media(max-width:640px){.how{grid-template-columns:minmax(0,1fr)}.seg{grid-template-columns:minmax(0,1fr);gap:0}}
+footer{border-top:2px solid var(--line);padding:18px 0;color:var(--soft);font-size:14px}
+@media(prefers-reduced-motion:reduce){.bar i{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div>
+      <h1>Turn any recording into text</h1>
+      <p>Drop in a voice note, call or video and get a timestamped transcript. It runs on your own device, so nothing you upload is sent anywhere.</p>
+    </div>
+    <svg class="wave" id="wave" viewBox="0 0 600 150" preserveAspectRatio="none" aria-hidden="true"></svg>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+    <section>
+      <div id="drop" tabindex="0" role="button" aria-label="Choose audio or video files">
+        <strong>Drop audio or video here</strong>
+        <span>or tap to choose files. MP3, M4A, WAV, OGG, MP4 and WebM work, several at once is fine.</span>
+      </div>
+      <input type="file" id="pick" accept="audio/*,video/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.mp4,.aac,.flac" multiple>
+      <div id="jobs"></div>
+      <div class="how">
+        <div><h3>First run downloads the model</h3><p>Between 40 MB and 250 MB once, depending on quality. After that it is cached in your browser.</p></div>
+        <div><h3>Keep this tab open</h3><p>A 30 minute recording takes roughly 5 to 20 minutes on a laptop. Phones work but are slower.</p></div>
+        <div><h3>Private by design</h3><p>Your audio is processed on your device and never uploaded. Close the tab and it is gone.</p></div>
+      </div>
+    </section>
+
+    <aside>
+      <h2>Settings</h2>
+      <label for="model">Quality</label>
+      <select id="model">
+        <option value="tiny">Fast (about 40 MB)</option>
+        <option value="base" selected>Balanced (about 80 MB)</option>
+        <option value="small">Best (about 250 MB)</option>
+      </select>
+      <label for="lang">Spoken language</label>
+      <select id="lang"></select>
+      <label for="task">Output</label>
+      <select id="task">
+        <option value="transcribe">Text in the spoken language</option>
+        <option value="translate">Translate to English</option>
+      </select>
+      <label class="check"><input type="checkbox" id="gpu" checked> Use graphics card when possible</label>
+      <p class="note" id="gpunote"></p>
+    </aside>
+  </div>
+</main>
+
+<footer><div class="wrap">Powered by OpenAI Whisper, running in your browser with Transformers.js.</div></footer>
+
+<script type="module">
+{
+const LANGS = [['', 'Detect automatically'], ['english', 'English'], ['hindi', 'Hindi'], ['marathi', 'Marathi'], ['gujarati', 'Gujarati'], ['bengali', 'Bengali'], ['tamil', 'Tamil'], ['telugu', 'Telugu'], ['kannada', 'Kannada'], ['malayalam', 'Malayalam'], ['punjabi', 'Punjabi'], ['urdu', 'Urdu'], ['nepali', 'Nepali'], ['spanish', 'Spanish'], ['french', 'French'], ['german', 'German'], ['portuguese', 'Portuguese'], ['italian', 'Italian'], ['russian', 'Russian'], ['arabic', 'Arabic'], ['japanese', 'Japanese'], ['korean', 'Korean'], ['chinese', 'Chinese'], ['indonesian', 'Indonesian'], ['turkish', 'Turkish']];
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ts = (s, sep = '.') => {
+  const ms = Math.round(s * 1000);
+  const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, sec = Math.floor(ms / 1000) % 60;
+  const p = (n, w = 2) => String(n).padStart(w, '0');
+  return sep === ',' ? `${p(h)}:${p(m)}:${p(sec)},${p(ms % 1000, 3)}` : `${p(h)}:${p(m)}:${p(sec)}`;
+};
+const dur = (s) => (s < 60 ? `${Math.round(s)} s` : s < 600 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s / 60)} min`);
+
+$('#lang').innerHTML = LANGS.map(([v, n]) => `<option value="${v}">${n}</option>`).join('');
+
+// Remember the visitor's choices.
+const KEY = 'transcribe-settings';
+try {
+  const s = JSON.parse(localStorage.getItem(KEY) || '{}');
+  for (const k of ['model', 'lang', 'task']) if (s[k] != null && [...$('#' + k).options].some((o) => o.value === s[k])) $('#' + k).value = s[k];
+  if (typeof s.gpu === 'boolean') $('#gpu').checked = s.gpu;
+} catch {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ model: $('#model').value, lang: $('#lang').value, task: $('#task').value, gpu: $('#gpu').checked })); } catch {} };
+for (const k of ['model', 'lang', 'task', 'gpu']) $('#' + k).addEventListener('change', save);
+const noGpu = () => { $('#gpu').checked = false; $('#gpu').disabled = true; $('#gpunote').textContent = 'No usable graphics card here, so the processor does the work. Chrome or Edge on a laptop is fastest.'; };
+if (!navigator.gpu) noGpu(); else navigator.gpu.requestAdapter().then((a) => { if (!a) noGpu(); }, noGpu);
+
+// Header picture: a waveform.
+{
+  const w = $('#wave'); let h = ''; const n = 60;
+  for (let i = 0; i < n; i++) {
+    const a = 0.18 + 0.82 * Math.abs(Math.sin(i * 0.55) * Math.cos(i * 0.17 + 1)) ;
+    const bh = Math.max(6, a * 140);
+    h += `<rect x="${i * 10 + 2}" y="${75 - bh / 2}" width="6" height="${bh}" rx="3"/>`;
+  }
+  w.innerHTML = h;
+}
+
+// Jobs run one at a time through a single worker.
+const queue = [];
+let busy = false;
+let worker = null;
+let current = null;
+const newWorker = () => {
+  worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  worker.onmessage = onMsg;
+  worker.onerror = (e) => { if (current) fail(current, e.message || 'The transcriber stopped unexpectedly.'); };
+};
+
+function addJob(file) {
+  const id = Math.random().toString(36).slice(2);
+  const el = document.createElement('article');
+  el.className = 'job';
+  el.innerHTML = `<div class="top"><div><h3></h3><div class="meta">Waiting</div></div><div class="tools"><button data-a="cancel">Cancel</button></div></div><div class="bar"><i></i></div><div class="text"><p class="empty">Text will appear here as it is recognised.</p></div>`;
+  el.querySelector('h3').textContent = file.name;
+  $('#jobs').prepend(el);
+  const job = { id, file, el, segments: [], model: $('#model').value, lang: $('#lang').value, task: $('#task').value, gpu: $('#gpu').checked, state: 'queued' };
+  el.querySelector('.tools').addEventListener('click', (e) => act(job, e.target.closest('button')?.dataset.a));
+  queue.push(job);
+  next();
+}
+
+const meta = (job, t) => { job.el.querySelector('.meta').textContent = t; };
+const bar = (job, f) => { job.el.querySelector('.bar i').style.width = `${Math.max(0, Math.min(1, f)) * 100}%`; };
+
+async function next() {
+  if (busy) return;
+  const job = queue.shift();
+  if (!job) return;
+  busy = true; current = job; job.state = 'running';
+  try {
+    meta(job, 'Reading the audio');
+    const buf = await job.file.arrayBuffer();
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new Ctx({ sampleRate: 16000 });
+    const decoded = await ctx.decodeAudioData(buf);
+    ctx.close?.();
+    let audio = decoded.getChannelData(0);
+    if (decoded.numberOfChannels > 1) {
+      const mix = new Float32Array(audio.length);
+      for (let c = 0; c < decoded.numberOfChannels; c++) { const d = decoded.getChannelData(c); for (let i = 0; i < d.length; i++) mix[i] += d[i] / decoded.numberOfChannels; }
+      audio = mix;
+    }
+    job.length = audio.length / 16000;
+    if (job.state !== 'running') return;
+    if (!worker) newWorker();
+    worker.postMessage({ type: 'run', id: job.id, audio, model: job.model, language: job.lang, task: job.task, gpu: job.gpu }, [audio.buffer]);
+  } catch (e) {
+    fail(job, 'This file could not be read as audio. Try converting it to MP3 or WAV.');
+  }
+}
+
+function onMsg({ data: m }) {
+  const job = current;
+  if (!job) return;
+  if (m.type === 'download') { meta(job, `Downloading the model, first time only: ${(m.loaded / 1e6).toFixed(0)} of ${(m.total / 1e6).toFixed(0)} MB`); bar(job, m.loaded / m.total); }
+  else if (m.type === 'stage' && m.stage === 'loading') meta(job, 'Preparing the model');
+  else if (m.type === 'stage' && m.stage === 'transcribing') { job.device = m.device; bar(job, 0); meta(job, `Listening to ${dur(job.length)} of audio`); }
+  else if (m.type === 'progress') {
+    if (!job.segments.length && m.segments.length) job.el.querySelector('.text').innerHTML = '';
+    job.segments.push(...m.segments);
+    appendSegs(job, m.segments);
+    bar(job, m.done / m.total);
+    const left = m.elapsed / m.done * (m.total - m.done);
+    meta(job, `${Math.round(m.done / m.total * 100)}% done, about ${dur(left)} left`);
+  } else if (m.type === 'done') finish(job);
+  else if (m.type === 'error') {
+    // The graphics card path failed: start again on the processor before giving up.
+    if (job.gpu && !job.retried) {
+      job.gpu = false; job.retried = true; job.segments = [];
+      job.el.querySelector('.text').innerHTML = '<p class="empty">Retrying without the graphics card.</p>';
+      worker?.terminate(); worker = null;
+      queue.unshift(job); busy = false; current = null; next();
+    } else fail(job, m.message);
+  }
+}
+
+function appendSegs(job, segs) {
+  const box = job.el.querySelector('.text');
+  const nearEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  box.insertAdjacentHTML('beforeend', segs.map((s) => `<div class="seg"><b>${ts(s.start)}</b><span>${esc(s.text)}</span></div>`).join(''));
+  if (nearEnd) box.scrollTop = box.scrollHeight;
+}
+
+function finish(job) {
+  job.state = 'done';
+  bar(job, 1);
+  meta(job, `Done. ${dur(job.length)} of audio, ${job.segments.length} lines`);
+  if (!job.segments.length) job.el.querySelector('.text').innerHTML = '<p class="empty">No speech was found in this file.</p>';
+  job.el.querySelector('.tools').innerHTML = `<button class="go" data-a="copy">Copy text</button><button data-a="txt">Download .txt</button><button data-a="srt">Subtitles .srt</button>`;
+  done();
+}
+
+function fail(job, msg) {
+  job.state = 'failed';
+  meta(job, 'Stopped');
+  job.el.querySelector('.text').innerHTML = `<p class="err"></p>`;
+  job.el.querySelector('.err').textContent = msg;
+  job.el.querySelector('.tools').innerHTML = '';
+  if (current === job) { worker?.terminate(); worker = null; done(); }
+}
+
+function done() { busy = false; current = null; next(); }
+
+const base = (n) => n.replace(/\.[^.]+$/, '');
+const asTxt = (job) => {
+  const lang = LANGS.find(([v]) => v === job.lang)?.[1] || '';
+  const head = `Transcript of ${job.file.name} (Whisper '${job.model}' in the browser${job.lang ? `, language: ${lang}` : ''}${job.task === 'translate' ? ', translated to English' : ''})`;
+  return head + '\n\n' + job.segments.map((s) => `[${ts(s.start)} - ${ts(s.end)}] ${s.text}`).join('\n') + '\n';
+};
+const asSrt = (job) => job.segments.map((s, i) => `${i + 1}\n${ts(s.start, ',')} --> ${ts(s.end, ',')}\n${s.text}\n`).join('\n');
+
+function download(name, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+  a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+async function act(job, a) {
+  if (a === 'cancel') {
+    const i = queue.indexOf(job);
+    if (i >= 0) queue.splice(i, 1);
+    if (current === job) { worker?.terminate(); worker = null; done(); }
+    job.el.remove();
+  } else if (a === 'copy') {
+    const b = job.el.querySelector('[data-a=copy]');
+    try { await navigator.clipboard.writeText(asTxt(job)); b.textContent = 'Copied'; } catch { b.textContent = 'Copy failed'; }
+    setTimeout(() => (b.textContent = 'Copy text'), 1800);
+  } else if (a === 'txt') download(`${base(job.file.name)}_transcript.txt`, asTxt(job));
+  else if (a === 'srt') download(`${base(job.file.name)}.srt`, asSrt(job));
+}
+
+const drop = $('#drop'), pick = $('#pick');
+const take = (files) => { for (const f of files) addJob(f); };
+drop.addEventListener('click', () => pick.click());
+drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick.click(); } });
+pick.addEventListener('change', () => { take(pick.files); pick.value = ''; });
+drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files); });
+window.addEventListener('beforeunload', (e) => { if (busy) { e.preventDefault(); e.returnValue = ''; } });
+}
+</script>
+</body>
+</html>
